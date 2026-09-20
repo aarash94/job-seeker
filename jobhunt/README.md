@@ -33,22 +33,26 @@ Python 3.9+ standard library only, plus the `curl` that ships with macOS, Linux 
 3. `python jobs.py chatid` prints your chat id; put it under `telegram.chat_id`.
 4. Every run now sends the new matches grouped by region, the top 10 per region by default (`telegram.max_per_region` in `config.json`).
 
-### Windows VPS, every day at 08:30
+### Keep it running
 
-Install Python from python.org and tick "Add python.exe to PATH". Then in a command prompt, with the real path:
+`python jobs.py serve` stays in the foreground and does a full run at the times in `config.json` under `schedule`,
+08:30 and 20:30 Tehran time by default. Change `utc_offset` for another zone. It posts a startup notice to Telegram so
+you can see it is alive, and a warning if a run fails.
 
-    schtasks /Create /F /SC DAILY /ST 08:30 /TN JobSeeker /TR "C:\path\to\job-seeker\jobhunt\run.cmd"
+On a Windows VPS, register `serve.cmd` once so it starts in the background at every boot, then start it right away:
 
-`schtasks /Run /TN JobSeeker` runs it right away; output lands in `logs\run.log`. Add `/RU yourwindowsuser /RP yourpassword`
-to the create command if the task must also run while you are logged off.
+    schtasks /Create /F /SC ONSTART /TN JobSeekerBot /TR "C:\path\to\job-seeker\jobhunt\serve.cmd" /RU yourwindowsuser /RP yourpassword
+    schtasks /Run /TN JobSeekerBot
 
-### macOS / Linux
+Log: `logs\serve.log`. Stop it with `schtasks /End /TN JobSeekerBot`; after a `git pull`, stop and start it again so the
+new code loads.
 
-cron: `30 8 * * * /usr/bin/python3 /path/to/job-seeker/jobhunt/jobs.py run >> /path/to/job-seeker/jobhunt/logs/run.log 2>&1`
+On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
 
 ## Commands
 
-    python jobs.py run          fetch, score, write the inbox, send new jobs to Telegram
+    python jobs.py serve        keep running, full run at the scheduled times
+    python jobs.py run          one run now: fetch, score, write the inbox, send new jobs to Telegram
     python jobs.py inbox --all  rebuild inbox.md from everything stored
     python jobs.py sources      jobs per source and how many pass the threshold
     python jobs.py chatid       Telegram chat ids that have messaged the bot
@@ -60,6 +64,7 @@ cron: `30 8 * * * /usr/bin/python3 /path/to/job-seeker/jobhunt/jobs.py run >> /p
 - `keywords` and `keywords_fa`: search terms sent to the sources.
 - `min_score`: inbox threshold, 5 by default. Lower it to see more, raise it to see less.
 - `max_age_days`: postings older than this are ignored, 90 by default.
+- `schedule.times` and `schedule.utc_offset`: when `serve` runs, 08:30 and 20:30 at UTC+03:30 by default.
 - `linkedin.locations`, `jsearch.countries`, `jooble.locations`, `adzuna.countries`: where to look.
 - `companies`: any employer that uses one of the supported ATS systems, keyed by its board token.
 - Scoring weights sit at the top of `jobs.py` (`SKILLS`, `BONUS`, `PENALTY`, `OTHER_STACK`). Delete `jobs.db` to re-score from scratch.

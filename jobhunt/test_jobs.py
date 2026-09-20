@@ -51,3 +51,10 @@ assert jobs.score(jobs.job("x", "Legal & Compliance AI & Data Expert", "Bybit", 
 assert jobs.score(jobs.job("x", "Intern - Business Development & Growth", "Gnosis", "Remote", "https://a/x", "", "crypto ai python")) < 5
 assert jobs.score(jobs.job("x", "AI Engineer - Generative AI / LLM", "Statera", "Doha, Qatar", "https://a/y", "", "python llm")) >= 10
 print("ok6")
+tz = jobs._tz()
+mk = lambda h, m: jobs.dt.datetime(2026, 9, 20, h, m, tzinfo=tz)
+assert tz.utcoffset(None) == jobs.dt.timedelta(hours=3, minutes=30)
+assert jobs.next_run(mk(8, 0), ["08:30", "20:30"]) == mk(8, 30)
+assert jobs.next_run(mk(12, 0), ["08:30", "20:30"]) == mk(20, 30)
+assert jobs.next_run(mk(21, 0), ["08:30", "20:30"]) == mk(8, 30) + jobs.dt.timedelta(days=1)
+print("ok7")

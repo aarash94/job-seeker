@@ -18,6 +18,13 @@
   ],
   "min_score": 5,
   "max_age_days": 90,
+  "schedule": {
+    "times": [
+      "08:30",
+      "20:30"
+    ],
+    "utc_offset": "+03:30"
+  },
   "linkedin": {
     "keywords": [
       "python",

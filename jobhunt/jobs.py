@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Job discovery engine, phase 1. Python 3.9+ standard library + the system curl (macOS, Linux and Windows 10+ all ship it).
 
-  python jobs.py run          fetch every source, score, write inbox/<date>.md + inbox.md, send new jobs to Telegram
+  python jobs.py serve        stay running and do a full run at the times in config.json -> schedule (Tehran time by default)
+  python jobs.py run          one run now: fetch every source, score, write inbox/<date>.md + inbox.md, send new jobs to Telegram
   python jobs.py inbox --all  rebuild inbox.md from everything stored, including jobs already shown
   python jobs.py sources      how many jobs each source has contributed so far
   python jobs.py chatid       print the Telegram chat ids that have messaged the bot (fills secrets.json -> telegram.chat_id)
@@ -30,10 +31,17 @@ def _config():
 CFG = _config()
 for _stream in (sys.stdout, sys.stderr):        # Windows consoles default to cp1252, which cannot print Persian titles
     if hasattr(_stream, "reconfigure"):
-        _stream.reconfigure(encoding="utf-8", errors="replace")
+        _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+
+
+def _tz():
+    """Fixed UTC offset from config. Iran has had no daylight saving since 2022, so +03:30 is exact all year."""
+    off = CFG.get("schedule", {}).get("utc_offset", "+03:30")
+    sign, hh, mm = (-1 if off.startswith("-") else 1), int(off[1:3]), int(off[4:6])
+    return dt.timezone(sign * dt.timedelta(hours=hh, minutes=mm))
 KW_FA = CFG["keywords"] + CFG.get("keywords_fa", [])
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36"
-TODAY = dt.date.today().isoformat()
+TODAY = dt.datetime.now(_tz()).date().isoformat()
 LOG = []
 
 
@@ -571,6 +579,13 @@ def telegram_messages(rows, per_region=10):
     return msgs
 
 
+def tg_send(text):
+    tg = CFG.get("telegram", {})
+    if tg.get("token") and tg.get("chat_id"):
+        fetch_json(f"https://api.telegram.org/bot{tg['token']}/sendMessage",
+                   {"chat_id": tg["chat_id"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})
+
+
 def telegram(fresh):
     tg = CFG.get("telegram", {})
     if not tg.get("token") or not tg.get("chat_id"):
@@ -579,8 +594,7 @@ def telegram(fresh):
     head = f"📬 <b>Job inbox {TODAY}</b>: {len(fresh)} new jobs at score ≥ {CFG.get('min_score', 5)}, top {per} per region below, everything is in inbox.md."
     for text in [head] + telegram_messages(fresh, per):
         try:
-            fetch_json(f"https://api.telegram.org/bot{tg['token']}/sendMessage",
-                       {"chat_id": tg["chat_id"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})
+            tg_send(text)
         except Exception as e:
             log(f"telegram: {e}")
             return
@@ -604,7 +618,9 @@ def rescore(c):
 
 
 def run():
-    c, counts = db(), {}
+    global TODAY
+    TODAY, c, counts = dt.datetime.now(_tz()).date().isoformat(), db(), {}   # per run, not per process start
+    LOG.clear()
     with ThreadPoolExecutor(6) as ex:
         results = list(ex.map(lambda fn: (fn.__name__, _safe(fn)), SOURCES))
     for name, jobs in results:
@@ -612,6 +628,36 @@ def run():
     rows, fresh = write_inbox(c, counts)
     telegram(fresh)
     print(f"{TODAY}: {sum(t for t, _ in counts.values())} fetched, {sum(nw for _, nw in counts.values())} new, {len(rows)} in inbox -> {HERE / 'inbox.md'}")
+
+
+def next_run(now, times):
+    """Next occurrence of any HH:MM in `times`, on the same calendar day as `now` or the day after."""
+    cands = [now.replace(hour=int(t[:2]), minute=int(t[3:5]), second=0, microsecond=0) for t in times]
+    future = [c for c in cands if c > now]
+    return min(future) if future else min(cands) + dt.timedelta(days=1)
+
+
+def serve():
+    sch = CFG.get("schedule", {})
+    times, off, tz = sch.get("times", ["08:30", "20:30"]), sch.get("utc_offset", "+03:30"), _tz()
+    nxt = next_run(dt.datetime.now(tz), times)
+    print(f"serving: runs at {', '.join(times)} UTC{off}; next {nxt:%Y-%m-%d %H:%M}")
+    try:
+        tg_send(f"🤖 jobhunt is running. Digests at {', '.join(times)} (UTC{off}); next one {nxt:%Y-%m-%d %H:%M}.")
+    except Exception as e:
+        log(f"telegram: {e}")
+    while True:
+        nxt = next_run(dt.datetime.now(tz), times)
+        while (wait := (nxt - dt.datetime.now(tz)).total_seconds()) > 0:
+            time.sleep(min(wait, 60))
+        try:
+            run()
+        except Exception as e:
+            log(f"run failed: {e}")
+            try:
+                tg_send(f"⚠️ jobhunt run failed: {html.escape(str(e))[:300]}")
+            except Exception:
+                pass
 
 
 def _safe(fn):
@@ -626,6 +672,8 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
     if cmd == "run":
         run()
+    elif cmd == "serve":
+        serve()
     elif cmd == "inbox":
         print(len(write_inbox(db(), everything="--all" in sys.argv)[0]), "jobs written to inbox.md")
     elif cmd == "chatid":
