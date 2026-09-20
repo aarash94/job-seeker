@@ -4,6 +4,10 @@ Daily job discovery for a Python / Odoo back-end engineer looking at Iran, the G
 remote work worldwide. Every morning it pulls about twenty sources, scores each posting against a keyword profile,
 writes a Markdown inbox and sends the new matches to a Telegram chat. Nothing is applied to automatically.
 
+What it looks for: Python back-end roles (Django, FastAPI, Flask), Odoo development, AI and machine-learning engineering
+including internships, quant and fintech roles in Python or Go, and Go internships. Search terms live in `config.json`,
+scoring weights at the top of `jobs.py`.
+
 Python 3.9+ standard library only, plus the `curl` that ships with macOS, Linux and Windows 10+. Nothing to install.
 
 ## Sources
@@ -48,6 +52,7 @@ cron: `30 8 * * * /usr/bin/python3 /path/to/job-seeker/jobhunt/jobs.py run >> /p
     python jobs.py inbox --all  rebuild inbox.md from everything stored
     python jobs.py sources      jobs per source and how many pass the threshold
     python jobs.py chatid       Telegram chat ids that have messaged the bot
+    python jobs.py rescore      re-score stored jobs after changing keywords or weights
     python test_jobs.py         self-check of scoring, regions, parsers and Telegram formatting
 
 ## Tuning (`config.json`)

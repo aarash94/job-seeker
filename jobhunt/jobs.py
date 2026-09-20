@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Job discovery engine, phase 1. Python 3.9 stdlib + the system curl, nothing to install.
+"""Job discovery engine, phase 1. Python 3.9+ standard library + the system curl (macOS, Linux and Windows 10+ all ship it).
 
-  python3 jobs.py run          fetch every source, score, write inbox/<date>.md and inbox.md (new jobs only)
-  python3 jobs.py inbox --all  rebuild inbox.md from everything stored, including jobs already shown
-  python3 jobs.py sources      how many jobs each source has contributed so far
+  python jobs.py run          fetch every source, score, write inbox/<date>.md + inbox.md, send new jobs to Telegram
+  python jobs.py inbox --all  rebuild inbox.md from everything stored, including jobs already shown
+  python jobs.py sources      how many jobs each source has contributed so far
+  python jobs.py chatid       print the Telegram chat ids that have messaged the bot (fills secrets.json -> telegram.chat_id)
+  python jobs.py rescore      re-score everything stored after changing keywords or weights (no Telegram resend)
 
-Optional free API keys go in config.json -> "keys"; an empty key just skips that source.
+config.json holds the tunables and is committed; secrets.json (gitignored, see secrets.example.json) holds API keys and
+the Telegram token and is merged over it. An empty key just skips that source.
 """
 import datetime as dt, email.utils, hashlib, html, json, re, sqlite3, subprocess, sys, time, urllib.parse
 import xml.etree.ElementTree as ET
@@ -98,22 +101,30 @@ def job(source, title, company, location, url, posted="", descr="", remote=False
 
 
 # ---------------------------------------------------------------- scoring (keywords lifted from the September resume)
-SKILLS = {"python": 4, "odoo": 5, "django": 3, "fastapi": 3, "backend": 2, "back-end": 2, "back end": 2, "flask": 1,
-          "postgres": 1, "postgresql": 1, "sql": 1, "redis": 1, "docker": 1, "celery": 1, "rest": 1, "api": 1, "linux": 1,
-          "erp": 2, "fintech": 2, "trading": 2, "forex": 2, "crypto": 1, "exchange": 1, "payment": 1, "metatrader": 3,
-          "mt5": 3, "algorithmic": 2, "quant": 1, "sqlalchemy": 1, "microservice": 1, "grafana": 1, "prometheus": 1,
-          "sentry": 1, "پایتون": 4, "جنگو": 3, "بک‌اند": 2, "بک اند": 2, "بکند": 2}
+SKILLS = {  # title hits count double, description hits once
+    "python": 4, "odoo": 5, "django": 3, "fastapi": 3, "flask": 3, "golang": 3, "backend": 2, "back-end": 2, "back end": 2,
+    "machine learning": 3, "deep learning": 2, "llm": 2, "pytorch": 2, "tensorflow": 1, "nlp": 1, "langchain": 1,
+    "quant": 3, "quantitative": 3, "trading": 2, "algorithmic": 2, "backtest": 2, "hft": 2, "hedge fund": 2, "market data": 1,
+    "fintech": 3, "forex": 2, "crypto": 1, "exchange": 1, "payment": 1, "banking": 1, "blockchain": 1, "erp": 2,
+    "metatrader": 3, "mt5": 3, "postgres": 1, "postgresql": 1, "sql": 1, "redis": 1, "docker": 1, "celery": 1, "rest": 1,
+    "api": 1, "linux": 1, "sqlalchemy": 1, "microservice": 1, "grafana": 1, "prometheus": 1, "sentry": 1,
+    "پایتون": 4, "جنگو": 3, "بک‌اند": 2, "بک اند": 2, "بکند": 2, "هوش مصنوعی": 3, "یادگیری ماشین": 3}
+TITLE_ONLY = {"go": 3, "ai": 2, "ml": 2, "intern": 1, "internship": 1}   # too ambiguous inside descriptions
 BONUS = {"relocation": 4, "relocate": 4, "visa": 4, "sponsorship": 3, "work permit": 3, "blue card": 3, "remote": 2,
          "worldwide": 1, "anywhere": 1}
-PENALTY = {"senior": 1, "lead": 1, "staff": 2, "principal": 2, "head of": 3, "manager": 2, "director": 3, "intern": 3,
-           "internship": 3, "10+ years": 2, "us citizen": 4, "us only": 4, "usa only": 4, "united states only": 4, "clearance": 4, "w2": 3}
-OTHER_STACK = ["java", "c#", ".net", "php", "golang", "go", "ruby", "rails", "node", "nodejs", "react", "angular", "vue",
-               "frontend", "front-end", "front end", "ios", "android", "flutter", "swift", "kotlin", "wordpress",
-               "salesforce", "sap", "dynamics", "qa", "test engineer", "data scientist", "machine learning", "ml", "embedded",
-               "c++", "rust", "scala", "elixir", "unity", "game", "designer", "sales", "marketing", "recruiter", "devops", "data",
-               "analyst", "auditor", "administrator", "support", "security", "network", "product", "project"]
-CORE = ["python", "odoo", "django", "fastapi", "پایتون", "جنگو"]
-ROLE = r"python|django|fastapi|odoo|backend|back-end|back end|software|developer|engineer|programmer|برنامه|توسعه|بک|پایتون|جنگو|نرم"
+PENALTY = {"senior": 1, "lead": 1, "staff": 2, "principal": 2, "head of": 3, "manager": 2, "director": 3, "10+ years": 2,
+           "us citizen": 4, "us only": 4, "usa only": 4, "united states only": 4, "clearance": 4, "w2": 3}
+OTHER_STACK = ["java", "c#", ".net", "php", "ruby", "rails", "node", "nodejs", "react", "angular", "vue", "frontend", "front-end",
+               "front end", "ios", "android", "flutter", "swift", "kotlin", "wordpress", "salesforce", "sap", "dynamics", "qa",
+               "test engineer", "embedded", "c++", "rust", "scala", "elixir", "unity", "game", "designer", "sales", "marketing",
+               "recruiter", "devops", "analyst", "auditor", "administrator", "support", "security", "network", "product", "project"]
+NON_TECH = ["legal", "compliance", "auditor", "business development", "sales", "marketing", "recruiter", "accountant",
+            "trainer", "training data", "data training", "annotation", "labeling", "labelling", "advocate", "growth", "editing",
+            "editor", "customer", "hr", "talent", "finance"]      # penalised even when the title carries a core term
+CORE = ["python", "odoo", "django", "fastapi", "flask", "golang", "go", "ai", "ml", "machine learning", "quant", "quantitative",
+        "fintech", "پایتون", "جنگو", "هوش مصنوعی"]           # a core term in the title switches off the other-stack penalty
+ROLE = (r"python|django|fastapi|flask|odoo|golang|backend|back-end|back end|software|developer|engineer|programmer|quant|intern|"
+        r"machine learning|scientist|research|\bml\b|\bai\b|\bgo\b|برنامه|توسعه|بک|پایتون|جنگو|نرم|هوش مصنوعی|کارآموز")
 
 
 def has(word, text):
@@ -125,17 +136,16 @@ def has(word, text):
 def score(j):
     t, d = j["title"].lower(), (j["descr"] or "").lower()
     full = t + " " + d
-    core = any(has(k, full) for k in CORE)
     if not re.search(ROLE, t):
-        return -99                       # title does not look like a software job
-    s = 0
-    for k, w in SKILLS.items():
-        s += w * 2 if has(k, t) else w if has(k, d) else 0
+        return -99                       # title does not look like a software / AI / quant job
+    s = sum(w * 2 if has(k, t) else w if has(k, d) else 0 for k, w in SKILLS.items())
+    s += sum(w * 2 for k, w in TITLE_ONLY.items() if has(k, t))
     s = min(s, 20)
     s += sum(w for k, w in BONUS.items() if has(k, full))
     s -= sum(w for k, w in PENALTY.items() if has(k, t))
     if not any(has(k, t) for k in CORE):
         s -= 3 * sum(1 for k in OTHER_STACK if has(k, t))   # someone else's stack in the title
+    s -= 4 * sum(1 for k in NON_TECH if has(k, t))          # not an engineering job, whatever the buzzwords
     if j.get("remote"):
         s += 1
     reg = region(j)
@@ -177,10 +187,14 @@ def remoteok():
             for j in fetch_json("https://remoteok.com/api")[1:]]
 
 
-def remotive():
+def remotive():   # the search parameter is ignored by the API, the category filter works
     out = []
-    for kw in CFG["keywords"]:
-        d = fetch_json(f"https://remotive.com/api/remote-jobs?category=software-dev&search={urllib.parse.quote(kw)}&limit=100")
+    for cat in ("software-dev", "data", "devops"):
+        try:
+            d = fetch_json(f"https://remotive.com/api/remote-jobs?category={cat}&limit=100")
+        except Exception as e:
+            log(f"remotive {cat}: {e}")
+            continue
         out += [job("remotive", j["title"], j["company_name"], j.get("candidate_required_location") or "Remote", j["url"],
                     j.get("publication_date"), j.get("description", ""), True) for j in d["jobs"]]
     return out
@@ -201,8 +215,12 @@ def himalayas():
 
 def jobicy():
     out = []
-    for tag in ("python", "backend"):
-        d = fetch_json(f"https://jobicy.com/api/v2/remote-jobs?count=50&tag={tag}")
+    for tag in CFG.get("jobicy_tags", ["python", "backend"]):
+        try:
+            d = fetch_json(f"https://jobicy.com/api/v2/remote-jobs?count=50&tag={urllib.parse.quote(tag)}")
+        except Exception as e:
+            log(f"jobicy {tag}: {e}")
+            continue
         out += [job("jobicy", j["jobTitle"], j["companyName"], j.get("jobGeo") or "Anywhere", j["url"], j.get("pubDate"),
                     j.get("jobExcerpt", ""), True) for j in d.get("jobs", [])]
     return out
@@ -334,10 +352,10 @@ def next_data(page):
     return json.loads(re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S).group(1))
 
 
-def quera():
+def quera():   # the page ignores the keyword server-side and always carries the latest postings
     out = []
-    for kw in KW_FA:
-        d = next_data(fetch(f"https://quera.org/magnet/jobs?keyword={urllib.parse.quote(kw)}"))
+    for url in ("https://quera.org/magnet/jobs",):
+        d = next_data(fetch(url))
         for e in d["props"]["pageProps"]["jobs"]["edges"]:
             n = e["node"]
             techs = " ".join((t.get("technology") or {}).get("name") or (t.get("technology") or {}).get("code") or "" for t in n.get("jobtechnology_set") or [])
@@ -371,10 +389,10 @@ def parscoders():
     return out
 
 
-def relocateme():
+def relocateme():   # the q parameter is ignored, the page lists every current opening
     out = []
-    for kw in CFG["keywords"]:
-        page = fetch(f"https://relocate.me/international-jobs?q={urllib.parse.quote(kw)}")
+    for url in ("https://relocate.me/international-jobs",):
+        page = fetch(url)
         for blk in page.split('class="jobs-list__job')[1:]:
             ps = [strip(p) for p in re.findall(r"<p[^>]*>(.*?)</p>", blk, re.S)]
             m = re.search(r'<div class="job__title">\s*<a href="([^"]+)">\s*<b>(.*?)</b>(.*?)</a>', blk, re.S)
@@ -575,6 +593,16 @@ def chatid():
     print("chat ids that have messaged the bot:", sorted(chats) if chats else "none yet, send /start to the bot first")
 
 
+def rescore(c):
+    rows = c.execute("select * from jobs").fetchall()
+    for r in rows:
+        j = dict(r)
+        j["remote"] = bool(r["remote"])
+        c.execute("update jobs set score=?, region=? where id=?", (score(j), region(j), r["id"]))
+    c.commit()
+    print(len(rows), "stored jobs re-scored with the current weights")
+
+
 def run():
     c, counts = db(), {}
     with ThreadPoolExecutor(6) as ex:
@@ -602,6 +630,8 @@ if __name__ == "__main__":
         print(len(write_inbox(db(), everything="--all" in sys.argv)[0]), "jobs written to inbox.md")
     elif cmd == "chatid":
         chatid()
+    elif cmd == "rescore":
+        rescore(db())
     elif cmd == "sources":
         for r in db().execute("select source, count(*) n, sum(score>=?) good, max(fetched) last from jobs group by source order by n desc", (CFG.get("min_score", 5),)):
             print(f"{r['source']:18s} {r['n']:5d} stored  {r['good']:4d} above threshold  last {r['last']}")

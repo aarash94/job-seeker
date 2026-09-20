@@ -40,3 +40,14 @@ big = [dict(rows[0], url=f"https://a/{i}") for i in range(200)]
 assert len(jobs.telegram_messages(big, per_region=200)) > 1 and all(len(x) <= 4096 for x in jobs.telegram_messages(big, per_region=200))
 assert len(jobs.telegram_messages(big)) == 1 and jobs.telegram_messages(big)[0].count("<a href") == 10
 print("ok4")
+assert jobs.score(jobs.job("x", "Machine Learning Intern", "Acme", "Berlin", "https://a/q", "", "pytorch and python")) >= 5
+assert jobs.score(jobs.job("x", "Golang Developer Intern", "Acme", "Remote", "https://a/r")) >= 5
+assert jobs.score(jobs.job("x", "Quantitative Developer (Python)", "Fund", "London", "https://a/s", "", "backtesting market data")) >= 15
+assert jobs.score(jobs.job("x", "AI Engineer", "Acme", "Dubai", "https://a/u", "", "llm langchain python")) >= 10
+assert jobs.score(jobs.job("x", "Marketing Intern", "Acme", "Berlin", "https://a/t")) < 5
+assert jobs.score(jobs.job("x", "Senior Java Developer", "FxPro", "Cyprus", "https://a/v")) < 0
+print("ok5")
+assert jobs.score(jobs.job("x", "Legal & Compliance AI & Data Expert", "Bybit", "Abu Dhabi", "https://a/w", "", "python sql")) < 5
+assert jobs.score(jobs.job("x", "Intern - Business Development & Growth", "Gnosis", "Remote", "https://a/x", "", "crypto ai python")) < 5
+assert jobs.score(jobs.job("x", "AI Engineer - Generative AI / LLM", "Statera", "Doha, Qatar", "https://a/y", "", "python llm")) >= 10
+print("ok6")

@@ -2,13 +2,31 @@
   "keywords": [
     "python",
     "odoo",
-    "django"
+    "django",
+    "fastapi",
+    "flask",
+    "golang",
+    "machine learning",
+    "ai engineer",
+    "quant",
+    "fintech"
+  ],
+  "keywords_fa": [
+    "پایتون",
+    "هوش مصنوعی",
+    "یادگیری ماشین"
   ],
   "min_score": 5,
+  "max_age_days": 90,
   "linkedin": {
     "keywords": [
       "python",
-      "odoo"
+      "odoo",
+      "golang",
+      "machine learning",
+      "ai engineer",
+      "quant",
+      "fintech"
     ],
     "locations": [
       "United Arab Emirates",
@@ -23,8 +41,14 @@
       "Netherlands"
     ],
     "pages": 2,
-    "delay": 4
+    "delay": 3
   },
+  "jobicy_tags": [
+    "python",
+    "backend",
+    "golang",
+    "machine learning"
+  ],
   "jsearch": {
     "query": "python developer",
     "countries": [
@@ -63,6 +87,11 @@
     "jooble": "",
     "adzuna_app_id": "",
     "adzuna_app_key": ""
+  },
+  "telegram": {
+    "token": "",
+    "chat_id": "",
+    "max_per_region": 10
   },
   "companies": {
     "greenhouse": {
@@ -110,14 +139,5 @@
       "gnosis.jobs.personio.com": "Gnosis",
       "epages-gmbh.jobs.personio.de": "ePages"
     }
-  },
-  "keywords_fa": [
-    "پایتون"
-  ],
-  "telegram": {
-    "token": "",
-    "chat_id": "",
-    "max_per_region": 10
-  },
-  "max_age_days": 90
+  }
 }
