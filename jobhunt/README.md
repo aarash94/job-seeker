@@ -19,14 +19,15 @@ Python 3.9+ standard library only, plus the `curl` that ships with macOS, Linux 
 
 1. `git clone git@github.com:aarash94/job-seeker.git` and `cd job-seeker/jobhunt`
 2. Copy `secrets.example.json` to `secrets.json` and fill in what you have. Every entry is optional; an empty one skips that source.
-3. `python test_jobs.py` (prints `ok` lines), then `python jobs.py run`. The first run takes about three minutes. Open `inbox.md`.
+3. `python test_jobs.py` (prints `ok` lines), then `python jobs.py run`. The first run takes about three minutes. Open `inbox.md`
+   in Notepad or VS Code; in PowerShell use `Get-Content inbox.md -Encoding UTF8` so Persian titles display correctly.
 
 ### Telegram
 
 1. In Telegram, message @BotFather, send `/newbot`, and copy the token into `secrets.json` under `telegram.token`.
 2. Open your new bot and send it `/start`.
 3. `python jobs.py chatid` prints your chat id; put it under `telegram.chat_id`.
-4. Every run now sends the new matches grouped by region, the top 40 by default (`telegram.max_jobs` in `config.json`).
+4. Every run now sends the new matches grouped by region, the top 10 per region by default (`telegram.max_per_region` in `config.json`).
 
 ### Windows VPS, every day at 08:30
 
@@ -53,6 +54,7 @@ cron: `30 8 * * * /usr/bin/python3 /path/to/job-seeker/jobhunt/jobs.py run >> /p
 
 - `keywords` and `keywords_fa`: search terms sent to the sources.
 - `min_score`: inbox threshold, 5 by default. Lower it to see more, raise it to see less.
+- `max_age_days`: postings older than this are ignored, 90 by default.
 - `linkedin.locations`, `jsearch.countries`, `jooble.locations`, `adzuna.countries`: where to look.
 - `companies`: any employer that uses one of the supported ATS systems, keyed by its board token.
 - Scoring weights sit at the top of `jobs.py` (`SKILLS`, `BONUS`, `PENALTY`, `OTHER_STACK`). Delete `jobs.db` to re-score from scratch.

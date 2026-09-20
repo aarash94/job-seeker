@@ -37,5 +37,6 @@ rows = [dict(score=9, region="Gulf", url="https://a/b?x=1&y=2", title="Python <D
 m = jobs.telegram_messages(rows)
 assert len(m) == 2 and "&lt;Dev&gt;" in m[0] and "Acme &amp; Co" in m[0] and "x=1&amp;y=2" in m[0], m
 big = [dict(rows[0], url=f"https://a/{i}") for i in range(200)]
-assert len(jobs.telegram_messages(big, limit=200)) > 1 and all(len(x) <= 4096 for x in jobs.telegram_messages(big, limit=200))
+assert len(jobs.telegram_messages(big, per_region=200)) > 1 and all(len(x) <= 4096 for x in jobs.telegram_messages(big, per_region=200))
+assert len(jobs.telegram_messages(big)) == 1 and jobs.telegram_messages(big)[0].count("<a href") == 10
 print("ok4")

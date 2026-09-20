@@ -484,9 +484,9 @@ def fingerprint(j):
 
 
 def store(c, jobs):
-    new = 0
+    new, cutoff = 0, (dt.date.today() - dt.timedelta(days=CFG.get("max_age_days", 90))).isoformat()
     for j in jobs:
-        if not j["url"] or not j["title"]:
+        if not j["url"] or not j["title"] or (j["posted"] and j["posted"] < cutoff):
             continue
         jid, fp = hashlib.sha1(j["url"].encode()).hexdigest()[:16], fingerprint(j)
         if c.execute("select 1 from jobs where id=? or (fp=? and company!='')", (jid, fp)).fetchone():
@@ -522,8 +522,8 @@ def write_inbox(c, counts=None, everything=False):
         lines += ["## Source errors", ""] + [f"- {l}" for l in LOG] + [""]
     text = "\n".join(lines)
     (HERE / "inbox").mkdir(exist_ok=True)
-    (HERE / "inbox.md").write_text(text, encoding="utf-8")
-    (HERE / "inbox" / f"{TODAY}.md").write_text(text, encoding="utf-8")
+    (HERE / "inbox.md").write_text(text, encoding="utf-8-sig")          # BOM: Windows tools then read it as UTF-8
+    (HERE / "inbox" / f"{TODAY}.md").write_text(text, encoding="utf-8-sig")
     fresh = [r for r in rows if r["shown"] is None]
     c.execute("update jobs set shown=? where shown is null and score>=?", (TODAY, m))
     c.commit()
@@ -534,11 +534,11 @@ def write_inbox(c, counts=None, everything=False):
 FLAG = {"Gulf": "🇦🇪", "Iran": "🇮🇷", "Remote": "🌍", "Europe": "🇪🇺", "Turkey": "🇹🇷", "Other": "🗺", "USA": "🇺🇸"}
 
 
-def telegram_messages(rows, limit=40):
-    """Top rows grouped by region as Telegram HTML messages, each under the 4096-character limit."""
-    rows, esc, msgs = sorted(rows, key=lambda r: -r["score"])[:limit], html.escape, []
+def telegram_messages(rows, per_region=10):
+    """Top rows per region as Telegram HTML messages, each under the 4096-character limit."""
+    esc, msgs = html.escape, []
     for reg in ORDER:
-        rs = [r for r in rows if r["region"] == reg]
+        rs = sorted((r for r in rows if r["region"] == reg), key=lambda r: -r["score"])[:per_region]
         if not rs:
             continue
         cur = f"{FLAG.get(reg, '')} <b>{reg}</b> ({len(rs)})\n"
@@ -557,10 +557,9 @@ def telegram(fresh):
     tg = CFG.get("telegram", {})
     if not tg.get("token") or not tg.get("chat_id"):
         return
-    limit = tg.get("max_jobs", 40)
-    head = f"📬 <b>Job inbox {TODAY}</b>: {len(fresh)} new jobs at score ≥ {CFG.get('min_score', 5)}"
-    head += f". Top {limit} below, the rest are in inbox.md." if len(fresh) > limit else "."
-    for text in [head] + telegram_messages(fresh, limit):
+    per = tg.get("max_per_region", 10)
+    head = f"📬 <b>Job inbox {TODAY}</b>: {len(fresh)} new jobs at score ≥ {CFG.get('min_score', 5)}, top {per} per region below, everything is in inbox.md."
+    for text in [head] + telegram_messages(fresh, per):
         try:
             fetch_json(f"https://api.telegram.org/bot{tg['token']}/sendMessage",
                        {"chat_id": tg["chat_id"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})

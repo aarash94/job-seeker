@@ -117,6 +117,7 @@
   "telegram": {
     "token": "",
     "chat_id": "",
-    "max_jobs": 40
-  }
+    "max_per_region": 10
+  },
+  "max_age_days": 90
 }
