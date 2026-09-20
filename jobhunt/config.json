@@ -1,0 +1,122 @@
+{
+  "keywords": [
+    "python",
+    "odoo",
+    "django"
+  ],
+  "min_score": 5,
+  "linkedin": {
+    "keywords": [
+      "python",
+      "odoo"
+    ],
+    "locations": [
+      "United Arab Emirates",
+      "Oman",
+      "Kuwait",
+      "Qatar",
+      "Saudi Arabia",
+      "Bahrain",
+      "Turkey",
+      "Cyprus",
+      "Germany",
+      "Netherlands"
+    ],
+    "pages": 2,
+    "delay": 4
+  },
+  "jsearch": {
+    "query": "python developer",
+    "countries": [
+      "ae",
+      "om",
+      "kw",
+      "qa",
+      "sa",
+      "tr"
+    ]
+  },
+  "jooble": {
+    "query": "python developer",
+    "locations": [
+      "Dubai",
+      "Abu Dhabi",
+      "Muscat",
+      "Kuwait",
+      "Doha",
+      "Riyadh",
+      "Istanbul"
+    ]
+  },
+  "adzuna": {
+    "query": "python developer",
+    "countries": [
+      "gb",
+      "de",
+      "nl",
+      "at",
+      "pl"
+    ]
+  },
+  "keys": {
+    "rapidapi": "",
+    "jooble": "",
+    "adzuna_app_id": "",
+    "adzuna_app_key": ""
+  },
+  "companies": {
+    "greenhouse": {
+      "betsson": "Betsson Group",
+      "bolcom": "Bol.com",
+      "catawiki": "Catawiki",
+      "flowtraders": "Flow Traders",
+      "fxpro": "FxPro",
+      "creativefabrica": "Creative Fabrica",
+      "housinganywhere": "HousingAnywhere",
+      "careem": "Careem",
+      "tamara": "Tamara",
+      "bybit": "Bybit",
+      "okx": "OKX"
+    },
+    "lever": {
+      "blablacar": "BlaBlaCar",
+      "finn": "FINN",
+      "intropic": "Intropic",
+      "binance": "Binance"
+    },
+    "ashby": {
+      "applike-group": "Applike Group",
+      "lemonade": "Lemonade",
+      "ziina": "Ziina",
+      "leantech": "Lean Technologies",
+      "rain": "Rain"
+    },
+    "smartrecruiters": {
+      "coolblue": "Coolblue",
+      "deliveryhero": "Delivery Hero / Talabat"
+    },
+    "workable": {
+      "elements": "Elements",
+      "cloudlinux": "CloudLinux",
+      "foodics": "Foodics",
+      "salla": "Salla"
+    },
+    "bamboohr": {
+      "fxpro": "FxPro",
+      "epam": "EPAM",
+      "bayut": "Bayut"
+    },
+    "personio": {
+      "gnosis.jobs.personio.com": "Gnosis",
+      "epages-gmbh.jobs.personio.de": "ePages"
+    }
+  },
+  "keywords_fa": [
+    "پایتون"
+  ],
+  "telegram": {
+    "token": "",
+    "chat_id": "",
+    "max_jobs": 40
+  }
+}

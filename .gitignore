@@ -1,0 +1,7 @@
+secrets.json
+jobs.db
+inbox.md
+inbox/
+logs/
+__pycache__/
+.DS_Store

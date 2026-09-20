@@ -1,0 +1,610 @@
+#!/usr/bin/env python3
+"""Job discovery engine, phase 1. Python 3.9 stdlib + the system curl, nothing to install.
+
+  python3 jobs.py run          fetch every source, score, write inbox/<date>.md and inbox.md (new jobs only)
+  python3 jobs.py inbox --all  rebuild inbox.md from everything stored, including jobs already shown
+  python3 jobs.py sources      how many jobs each source has contributed so far
+
+Optional free API keys go in config.json -> "keys"; an empty key just skips that source.
+"""
+import datetime as dt, email.utils, hashlib, html, json, re, sqlite3, subprocess, sys, time, urllib.parse
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def _config():
+    cfg = json.loads((HERE / "config.json").read_text(encoding="utf-8"))
+    secrets = HERE / "secrets.json"
+    if secrets.exists():
+        for k, v in json.loads(secrets.read_text(encoding="utf-8")).items():
+            cfg[k] = {**cfg.get(k, {}), **v} if isinstance(v, dict) else v
+    return cfg
+
+
+CFG = _config()
+for _stream in (sys.stdout, sys.stderr):        # Windows consoles default to cp1252, which cannot print Persian titles
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+KW_FA = CFG["keywords"] + CFG.get("keywords_fa", [])
+UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0 Safari/537.36"
+TODAY = dt.date.today().isoformat()
+LOG = []
+
+
+def log(msg):
+    LOG.append(msg)
+    print(msg, file=sys.stderr)
+
+
+# ---------------------------------------------------------------- fetching
+# curl instead of urllib because Python 3.9's LibreSSL fails the TLS handshake on several sites (quera.org).
+def fetch(url, data=None, headers=(), retries=1):
+    cmd = ["curl", "-sSL", "--max-time", "45", "-A", UA, "-o", "-", "-w", "\n__CODE__%{http_code}",
+           "-H", "Accept-Language: en-US,en;q=0.9,fa;q=0.8"]
+    for h in headers:
+        cmd += ["-H", h]
+    if data is not None:
+        cmd += ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-"]
+    code = "000"
+    for attempt in range(retries + 1):
+        r = subprocess.run(cmd + [url], input=data, capture_output=True, encoding="utf-8", errors="replace")
+        body, _, code = r.stdout.rpartition("\n__CODE__")
+        code = code.strip() or "000"
+        if code == "200":
+            return body
+        if code == "429" and attempt < retries:
+            time.sleep(30)
+    raise RuntimeError(f"http {code} {url[:90]}")
+
+
+def fetch_json(url, data=None, headers=("Accept: application/json",)):
+    return json.loads(fetch(url, json.dumps(data) if data is not None else None, headers))
+
+
+def strip(s):
+    s = html.unescape(s or "")
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", s))).strip()
+
+
+def parse_date(s):
+    s = str(s or "").strip()
+    if re.fullmatch(r"\d{9,13}", s):
+        return dt.datetime.fromtimestamp(int(s[:10]), dt.timezone.utc).date().isoformat()
+    m = re.match(r"(\d{4}-\d{2}-\d{2})", s)
+    if m:
+        return m.group(1)
+    try:
+        return email.utils.parsedate_to_datetime(s).date().isoformat()
+    except Exception:
+        return ""
+
+
+FA_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")
+
+
+def date_from_persian_ago(s):
+    s = s.translate(FA_DIGITS)
+    n = int(re.search(r"\d+", s).group()) if re.search(r"\d+", s) else 0
+    days = n * (30 if "ماه" in s else 7 if "هفته" in s else 1 if "روز" in s else 0)
+    return (dt.date.today() - dt.timedelta(days=days)).isoformat()
+
+
+def job(source, title, company, location, url, posted="", descr="", remote=False):
+    return dict(source=source, title=strip(title)[:150], company=strip(company)[:80], location=strip(location)[:100],
+                url=(url or "").strip(), posted=parse_date(posted), descr=strip(descr)[:3000], remote=bool(remote))
+
+
+# ---------------------------------------------------------------- scoring (keywords lifted from the September resume)
+SKILLS = {"python": 4, "odoo": 5, "django": 3, "fastapi": 3, "backend": 2, "back-end": 2, "back end": 2, "flask": 1,
+          "postgres": 1, "postgresql": 1, "sql": 1, "redis": 1, "docker": 1, "celery": 1, "rest": 1, "api": 1, "linux": 1,
+          "erp": 2, "fintech": 2, "trading": 2, "forex": 2, "crypto": 1, "exchange": 1, "payment": 1, "metatrader": 3,
+          "mt5": 3, "algorithmic": 2, "quant": 1, "sqlalchemy": 1, "microservice": 1, "grafana": 1, "prometheus": 1,
+          "sentry": 1, "پایتون": 4, "جنگو": 3, "بک‌اند": 2, "بک اند": 2, "بکند": 2}
+BONUS = {"relocation": 4, "relocate": 4, "visa": 4, "sponsorship": 3, "work permit": 3, "blue card": 3, "remote": 2,
+         "worldwide": 1, "anywhere": 1}
+PENALTY = {"senior": 1, "lead": 1, "staff": 2, "principal": 2, "head of": 3, "manager": 2, "director": 3, "intern": 3,
+           "internship": 3, "10+ years": 2, "us citizen": 4, "us only": 4, "usa only": 4, "united states only": 4, "clearance": 4, "w2": 3}
+OTHER_STACK = ["java", "c#", ".net", "php", "golang", "go", "ruby", "rails", "node", "nodejs", "react", "angular", "vue",
+               "frontend", "front-end", "front end", "ios", "android", "flutter", "swift", "kotlin", "wordpress",
+               "salesforce", "sap", "dynamics", "qa", "test engineer", "data scientist", "machine learning", "ml", "embedded",
+               "c++", "rust", "scala", "elixir", "unity", "game", "designer", "sales", "marketing", "recruiter", "devops", "data",
+               "analyst", "auditor", "administrator", "support", "security", "network", "product", "project"]
+CORE = ["python", "odoo", "django", "fastapi", "پایتون", "جنگو"]
+ROLE = r"python|django|fastapi|odoo|backend|back-end|back end|software|developer|engineer|programmer|برنامه|توسعه|بک|پایتون|جنگو|نرم"
+
+
+def has(word, text):
+    if word.isascii():
+        return re.search(r"(?<![a-z0-9])" + re.escape(word) + r"(?![a-z0-9])", text) is not None
+    return word in text
+
+
+def score(j):
+    t, d = j["title"].lower(), (j["descr"] or "").lower()
+    full = t + " " + d
+    core = any(has(k, full) for k in CORE)
+    if not re.search(ROLE, t):
+        return -99                       # title does not look like a software job
+    s = 0
+    for k, w in SKILLS.items():
+        s += w * 2 if has(k, t) else w if has(k, d) else 0
+    s = min(s, 20)
+    s += sum(w for k, w in BONUS.items() if has(k, full))
+    s -= sum(w for k, w in PENALTY.items() if has(k, t))
+    if not any(has(k, t) for k in CORE):
+        s -= 3 * sum(1 for k in OTHER_STACK if has(k, t))   # someone else's stack in the title
+    if j.get("remote"):
+        s += 1
+    reg = region(j)
+    if reg == "Gulf":
+        s += 2                           # priority region with a thin market
+    if reg == "USA" and not j.get("remote"):
+        s -= 3                           # no US work visa
+    if any(has(k, j["location"].lower()) for k in ("us only", "usa only", "us citizen", "united states only")):
+        s -= 4
+    return s
+
+
+REGIONS = [
+    ("Iran", r"iran|tehran|تهران|ایران|isfahan|shiraz|mashhad|tabriz|karaj"),
+    ("Gulf", r"dubai|abu dhabi|sharjah|uae|united arab emirates|emirates|oman|muscat|kuwait|qatar|doha|saudi|riyadh|jeddah|dammam|bahrain|manama|gcc|middle east|mena"),
+    ("Turkey", r"turkey|türkiye|istanbul|ankara|izmir"),
+    ("Europe", r"germany|berlin|munich|hamburg|netherlands|amsterdam|rotterdam|utrecht|portugal|lisbon|spain|barcelona|madrid|poland|warsaw|krakow|austria|vienna|switzerland|zurich|france|paris|belgium|brussels|ireland|dublin|uk|united kingdom|london|sweden|stockholm|denmark|copenhagen|norway|oslo|finland|helsinki|estonia|tallinn|czech|prague|hungary|budapest|luxembourg|malta|cyprus|limassol|italy|milan|lithuania|vilnius|romania|bulgaria|croatia|serbia|greece|athens|europe|eu|emea"),
+    ("Remote", r"remote|anywhere|worldwide|global|distributed"),
+    ("USA", r"united states|usa|new york|san francisco|california|texas|seattle|boston|chicago|austin|denver|los angeles|washington|florida|miami|atlanta|nyc|bay area|on-site"),
+]
+REGIONS = [(name, re.compile(r"(?<!\w)(?:" + rx + r")(?!\w)")) for name, rx in REGIONS]
+IRAN_SOURCES = ("jobinja", "jobvision", "quera", "ponisha", "parscoders")
+
+
+def region(j):
+    if j["source"] in IRAN_SOURCES:
+        return "Iran"
+    text = (j["location"] + " " + j["title"]).lower()
+    for name, rx in REGIONS:
+        if rx.search(text):
+            return name
+    return "Remote" if j.get("remote") else "Other"
+
+
+# ---------------------------------------------------------------- sources: remote boards with JSON APIs
+def remoteok():
+    return [job("remoteok", j.get("position"), j.get("company"), j.get("location") or "Remote", j.get("url"), j.get("date"),
+                (j.get("description") or "")[:2000] + " " + " ".join(j.get("tags") or []), True)
+            for j in fetch_json("https://remoteok.com/api")[1:]]
+
+
+def remotive():
+    out = []
+    for kw in CFG["keywords"]:
+        d = fetch_json(f"https://remotive.com/api/remote-jobs?category=software-dev&search={urllib.parse.quote(kw)}&limit=100")
+        out += [job("remotive", j["title"], j["company_name"], j.get("candidate_required_location") or "Remote", j["url"],
+                    j.get("publication_date"), j.get("description", ""), True) for j in d["jobs"]]
+    return out
+
+
+def himalayas():
+    out, cursor = [], ""
+    for _ in range(4):
+        d = fetch_json("https://himalayas.app/jobs/api?limit=50" + (f"&cursor={urllib.parse.quote(str(cursor))}" if cursor else ""))
+        out += [job("himalayas", j["title"], j["companyName"], ", ".join(j.get("locationRestrictions") or ["Worldwide"]),
+                    j.get("applicationLink") or j.get("guid"), j.get("pubDate"),
+                    (j.get("excerpt") or "") + " " + " ".join(j.get("categories") or []), True) for j in d["jobs"]]
+        cursor = d.get("nextCursor")
+        if not cursor:
+            break
+    return out
+
+
+def jobicy():
+    out = []
+    for tag in ("python", "backend"):
+        d = fetch_json(f"https://jobicy.com/api/v2/remote-jobs?count=50&tag={tag}")
+        out += [job("jobicy", j["jobTitle"], j["companyName"], j.get("jobGeo") or "Anywhere", j["url"], j.get("pubDate"),
+                    j.get("jobExcerpt", ""), True) for j in d.get("jobs", [])]
+    return out
+
+
+def workingnomads():
+    return [job("workingnomads", j["title"], j["company_name"], j.get("location") or "Remote", j["url"], j.get("pub_date"),
+                (j.get("description") or "")[:2000] + " " + (j.get("tags") or ""), True)
+            for j in fetch_json("https://www.workingnomads.com/api/exposed_jobs/")]
+
+
+def arbeitnow():
+    out = []
+    for p in (1, 2):
+        out += [job("arbeitnow", j["title"], j["company_name"], j.get("location") or "Germany", j["url"], j.get("created_at"),
+                    (j.get("description") or "")[:2000] + " " + " ".join(j.get("tags") or []), j.get("remote"))
+                for j in fetch_json(f"https://www.arbeitnow.com/api/job-board-api?page={p}")["data"]]
+    return out
+
+
+def weworkremotely():
+    out = []
+    for cat in ("remote-back-end-programming-jobs", "remote-full-stack-programming-jobs", "remote-devops-sysadmin-jobs"):
+        root = ET.fromstring(fetch(f"https://weworkremotely.com/categories/{cat}.rss").encode())
+        for it in root.iter("item"):
+            t = it.findtext("title") or ""
+            company, _, title = t.partition(":") if ":" in t else ("", "", t)
+            out.append(job("weworkremotely", title, company, it.findtext("region") or "Remote", it.findtext("link"),
+                           it.findtext("pubDate"), it.findtext("description") or "", True))
+    return out
+
+
+def hn_hiring():
+    hits = fetch_json("https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&query=%22who%20is%20hiring%22&hitsPerPage=5")["hits"]
+    story = next(h for h in hits if h["title"].lower().startswith("ask hn: who is hiring"))
+    out = []
+    for c in fetch_json(f"https://hn.algolia.com/api/v1/items/{story['objectID']}")["children"]:
+        text = strip(c.get("text") or "")
+        if not text:
+            continue
+        parts = [p.strip() for p in text.split("|")]
+        rest = [p for p in parts[1:] if not re.match(r"(https?://|www\.)\S+$", p)]
+        out.append(job("hn-hiring", rest[0] if rest else text[:80], parts[0][:60], rest[1] if len(rest) > 1 else "", f"https://news.ycombinator.com/item?id={c['id']}",
+                       c.get("created_at"), text, "remote" in text.lower()))
+    return out
+
+
+def landingjobs():
+    out = []
+    for kw in CFG["keywords"]:
+        for j in fetch_json(f"https://landing.jobs/api/v1/jobs?q={urllib.parse.quote(kw)}"):
+            comp = re.search(r"/at/([^/]+)/", j.get("url", ""))
+            locs = j.get("locations") or []
+            loc = ", ".join(l if isinstance(l, str) else str(l.get("city") or l.get("name") or "") for l in locs) if isinstance(locs, list) else str(locs)
+            out.append(job("landing.jobs", j["title"], comp.group(1).replace("-", " ").title() if comp else "", loc or "Europe",
+                           j["url"], j.get("published_at"),
+                           strip(j.get("role_description", ""))[:1500] + (" relocation paid" if j.get("relocation_paid") else "")
+                           + " " + " ".join(map(str, j.get("tags") or [])), j.get("remote")))
+    return out
+
+
+# ---------------------------------------------------------------- sources: HTML pages
+def parse_linkedin(page, remote=False):
+    out = []
+    for c in re.findall(r"<li>(.*?)</li>", page, re.S):
+        g = lambda p: (re.search(p, c, re.S) or [None, ""])[1]
+        href, title = g(r'<a class="base-card__full-link[^"]*"\s+href="([^"]+)"'), g(r'<h3 class="base-search-card__title">(.*?)</h3>')
+        if href and title:
+            loc = g(r'<span class="job-search-card__location">(.*?)</span>')
+            out.append(job("linkedin", title, g(r'<h4 class="base-search-card__subtitle">(.*?)</h4>'), loc,
+                           html.unescape(href).split("?")[0], g(r'<time[^>]*datetime="([^"]+)"'), "", remote or "remote" in loc.lower()))
+    return out
+
+
+def linkedin():
+    cfg = CFG["linkedin"]
+    queries = [(kw, loc, "") for kw in cfg["keywords"] for loc in cfg["locations"]] + [(kw, "Worldwide", "&f_WT=2") for kw in cfg["keywords"]]
+    out = []
+    for kw, loc, extra in queries:
+        for start in range(0, cfg.get("pages", 2) * 10, 10):
+            url = (f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords={urllib.parse.quote(kw)}"
+                   f"&location={urllib.parse.quote(loc)}&f_TPR=r604800&sortBy=DD{extra}&start={start}")
+            try:
+                found = parse_linkedin(fetch(url, retries=2), remote=bool(extra))
+            except Exception as e:
+                log(f"linkedin {kw}/{loc}/{start}: {e}")
+                break
+            out += found
+            time.sleep(cfg.get("delay", 4))
+            if len(found) < 10:
+                break
+    return out
+
+
+def parse_jobinja(page):
+    out = []
+    for item in page.split('<li class="o-listView__item')[1:]:
+        g = lambda p: (re.search(p, item, re.S) or [None, ""])[1]
+        href, title = g(r'<a class="c-jobListView__titleLink"[^>]*href="([^"]+)"'), g(r'<a class="c-jobListView__titleLink"[^>]*>(.*?)</a>')
+        if href and title:
+            out.append(job("jobinja", title, g(r'c-icon--construction"></i>\s*<span>(.*?)</span>'),
+                           g(r'c-icon--place"></i>\s*<span>(.*?)</span>') + ", Iran", re.sub(r"(/jobs/[^/?]+).*$", r"\1", html.unescape(href)),
+                           date_from_persian_ago(g(r'c-jobListView__passedDays">\s*\((.*?)\)')), "",
+                           "دورکاری" in item))
+    return out
+
+
+def jobinja():
+    out = []
+    for kw in KW_FA:
+        out += parse_jobinja(fetch(f"https://jobinja.ir/jobs?filters%5Bkeywords%5D%5B%5D={urllib.parse.quote(kw)}&sort_by=published_at_desc"))
+    return out
+
+
+def jobvision():
+    out = []
+    for kw in KW_FA:
+        d = fetch_json("https://candidateapi.jobvision.ir/api/v1/JobPost/List", {"pageSize": 30, "requestedPage": 1, "keyword": kw, "sortBy": 0})
+        for j in d["data"]["jobPosts"]:
+            c, loc, props = j.get("company") or {}, j.get("location") or {}, j.get("properties") or {}
+            city = (loc.get("city") or {}).get("titleEn") or (loc.get("province") or {}).get("titleEn") or ""
+            out.append(job("jobvision", j["title"], c.get("nameEn") or c.get("nameFa") or "", (city + ", " if city else "") + "Iran",
+                           f"https://jobvision.ir/jobs/{j['id']}", (j.get("activationTime") or {}).get("date"),
+                           " ".join((x.get("titleEn") or "") for x in (j.get("jobCategories") or [])), props.get("isRemote")))
+    return out
+
+
+def next_data(page):
+    return json.loads(re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S).group(1))
+
+
+def quera():
+    out = []
+    for kw in KW_FA:
+        d = next_data(fetch(f"https://quera.org/magnet/jobs?keyword={urllib.parse.quote(kw)}"))
+        for e in d["props"]["pageProps"]["jobs"]["edges"]:
+            n = e["node"]
+            techs = " ".join((t.get("technology") or {}).get("name") or (t.get("technology") or {}).get("code") or "" for t in n.get("jobtechnology_set") or [])
+            out.append(job("quera", n.get("title"), (n.get("company") or {}).get("name"), ((n.get("city") or {}).get("name") or "") + ", Iran",
+                           f"https://quera.org/magnet/jobs/{n['pk']}", n.get("publish_time"),
+                           f"{techs} {n.get('level') or ''} {n.get('collaboration_type') or ''}", n.get("offers_remote")))
+    return out
+
+
+def ponisha():
+    out = []
+    for kw in KW_FA:
+        d = next_data(fetch(f"https://ponisha.ir/search/projects?query={urllib.parse.quote(kw)}"))
+        for q in d["props"]["pageProps"]["dehydratedState"]["queries"]:
+            if (q.get("queryKey") or [""])[0] != "search":
+                continue
+            for pr in q["state"]["data"]["data"]:
+                skills = " ".join(s.get("title", "") for s in pr.get("skills") or [])
+                out.append(job("ponisha", pr["title"], "Ponisha project", "Iran, freelance",
+                               f"https://ponisha.ir/project/{pr['id']}/{urllib.parse.quote(pr.get('slug') or '')}", "",
+                               f"{pr.get('description') or ''} {skills} budget {pr.get('amount_min')}-{pr.get('amount_max')} toman", True))
+    return out
+
+
+def parscoders():
+    out = []
+    for kw in KW_FA:
+        page = fetch(f"https://parscoders.com/project/list?keyword={urllib.parse.quote(kw)}")
+        for pid, slug, title, descr in re.findall(r'<a href="/project/(\d+)/([^"]*)"[^>]*project--link[^>]*>\s*(.*?)\s*</a>.*?project-text[^>]*>(.*?)</div>', page, re.S):
+            out.append(job("parscoders", title, "Parscoders project", "Iran, freelance", f"https://parscoders.com/project/{pid}/{slug}", "", descr, True))
+    return out
+
+
+def relocateme():
+    out = []
+    for kw in CFG["keywords"]:
+        page = fetch(f"https://relocate.me/international-jobs?q={urllib.parse.quote(kw)}")
+        for blk in page.split('class="jobs-list__job')[1:]:
+            ps = [strip(p) for p in re.findall(r"<p[^>]*>(.*?)</p>", blk, re.S)]
+            m = re.search(r'<div class="job__title">\s*<a href="([^"]+)">\s*<b>(.*?)</b>(.*?)</a>', blk, re.S)
+            if not m:
+                continue
+            country, company = (ps + ["", ""])[:2]
+            city = re.sub(r"^in\s+", "", strip(m.group(3)))
+            out.append(job("relocate.me", m.group(2), company, ", ".join(x for x in (city, country) if x), "https://relocate.me" + m.group(1),
+                           "", (ps[2] if len(ps) > 2 else "") + " relocation", country.lower() == "remote"))
+    return out
+
+
+# ---------------------------------------------------------------- sources: company ATS feeds (config.json -> companies)
+def ats():
+    out, C = [], CFG.get("companies", {})
+    feeds = []
+    for tok, name in C.get("greenhouse", {}).items():
+        feeds.append((name, lambda tok=tok, name=name: [job("greenhouse", j["title"], name, (j.get("location") or {}).get("name", ""), j["absolute_url"], j.get("updated_at"), j.get("content", "")[:3000])
+                                                        for j in fetch_json(f"https://boards-api.greenhouse.io/v1/boards/{tok}/jobs?content=true")["jobs"]]))
+    for tok, name in C.get("lever", {}).items():
+        feeds.append((name, lambda tok=tok, name=name: [job("lever", j["text"], name, (j.get("categories") or {}).get("location", ""), j["hostedUrl"], str(j.get("createdAt", ""))[:10], j.get("descriptionPlain", ""), j.get("workplaceType") == "remote")
+                                                        for j in fetch_json(f"https://api.lever.co/v0/postings/{tok}?mode=json")]))
+    for tok, name in C.get("ashby", {}).items():
+        feeds.append((name, lambda tok=tok, name=name: [job("ashby", j["title"], name, j.get("location", ""), j["jobUrl"], j.get("publishedAt"), j.get("descriptionPlain", ""), j.get("isRemote"))
+                                                        for j in fetch_json(f"https://api.ashbyhq.com/posting-api/job-board/{tok}")["jobs"]]))
+    for tok, name in C.get("smartrecruiters", {}).items():
+        feeds.append((name, lambda tok=tok, name=name: [job("smartrecruiters", j["name"], name, ", ".join(x for x in ((j.get("location") or {}).get("city"), (j.get("location") or {}).get("country")) if x), f"https://jobs.smartrecruiters.com/{tok}/{j['id']}", j.get("releasedDate"), "", (j.get("location") or {}).get("remote"))
+                                                        for kw in CFG["keywords"] for j in fetch_json(f"https://api.smartrecruiters.com/v1/companies/{tok}/postings?q={urllib.parse.quote(kw)}&limit=100")["content"]]))
+    for tok, name in C.get("workable", {}).items():
+        feeds.append((name, lambda tok=tok, name=name: [job("workable", j["title"], name, ", ".join(x for x in (j.get("city"), j.get("country")) if x), j["url"], j.get("published_on"), j.get("description", ""), j.get("telecommuting"))
+                                                        for j in fetch_json(f"https://apply.workable.com/api/v1/widget/accounts/{tok}?details=true")["jobs"]]))
+    for tok, name in C.get("bamboohr", {}).items():
+        feeds.append((name, lambda tok=tok, name=name: [job("bamboohr", j["jobOpeningName"], name, ", ".join(str(x) for x in ((j.get("location") or {}).get("city"), (j.get("location") or {}).get("state")) if x), f"https://{tok}.bamboohr.com/careers/{j['id']}", "", j.get("departmentLabel", ""), j.get("isRemote"))
+                                                        for j in fetch_json(f"https://{tok}.bamboohr.com/careers/list")["result"]]))
+    for host, name in C.get("personio", {}).items():
+        def personio(host=host, name=name):
+            root = ET.fromstring(fetch(f"https://{host}/xml").encode())
+            return [job("personio", p.findtext("name"), name, ", ".join(o.text for o in p.iter("office") if o.text), f"https://{host}/job/{p.findtext('id')}",
+                        p.findtext("createdAt"), " ".join(v.text or "" for v in p.iter("value"))[:3000], "remote" in (p.findtext("office") or "").lower())
+                    for p in root.iter("position")]
+        feeds.append((name, personio))
+    for name, fn in feeds:
+        try:
+            out += fn()
+        except Exception as e:
+            log(f"ats {name}: {e}")
+    return out
+
+
+# ---------------------------------------------------------------- sources: keyed aggregators (skipped while the key is empty)
+def jsearch():   # Google Jobs aggregator: the only working route to Indeed, Bayt, GulfTalent and Naukrigulf, which block scripts
+    key = CFG["keys"].get("rapidapi")
+    if not key:
+        return []
+    out = []
+    for cc in CFG["jsearch"]["countries"]:
+        d = fetch_json(f"https://jsearch.p.rapidapi.com/search?query={urllib.parse.quote(CFG['jsearch']['query'])}&country={cc}&date_posted=week&num_pages=1",
+                       headers=[f"x-rapidapi-key: {key}", "x-rapidapi-host: jsearch.p.rapidapi.com"])
+        out += [job("jsearch/" + (j.get("job_publisher") or "web").lower(), j["job_title"], j.get("employer_name"),
+                    ", ".join(x for x in (j.get("job_city"), j.get("job_country")) if x), j.get("job_apply_link") or j.get("job_google_link"),
+                    j.get("job_posted_at_datetime_utc"), j.get("job_description"), j.get("job_is_remote")) for j in d.get("data", [])]
+    return out
+
+
+def jooble():
+    key = CFG["keys"].get("jooble")
+    if not key:
+        return []
+    out = []
+    for loc in CFG["jooble"]["locations"]:
+        d = fetch_json(f"https://jooble.org/api/{key}", {"keywords": CFG["jooble"]["query"], "location": loc, "page": 1})
+        out += [job("jooble", j["title"], j.get("company"), j.get("location") or loc, j["link"], j.get("updated"), j.get("snippet"),
+                    "remote" in (str(j.get("type")) + j["title"]).lower()) for j in d.get("jobs", [])]
+    return out
+
+
+def adzuna():
+    k = CFG["keys"]
+    if not k.get("adzuna_app_id"):
+        return []
+    out = []
+    for cc in CFG["adzuna"]["countries"]:
+        d = fetch_json(f"https://api.adzuna.com/v1/api/jobs/{cc}/search/1?app_id={k['adzuna_app_id']}&app_key={k['adzuna_app_key']}"
+                       f"&what={urllib.parse.quote(CFG['adzuna']['query'])}&max_days_old=7&results_per_page=50&content-type=application/json")
+        out += [job("adzuna", j["title"], (j.get("company") or {}).get("display_name"), (j.get("location") or {}).get("display_name") or cc,
+                    j["redirect_url"], j.get("created"), j.get("description")) for j in d.get("results", [])]
+    return out
+
+
+SOURCES = [remoteok, remotive, himalayas, jobicy, workingnomads, arbeitnow, weworkremotely, hn_hiring, landingjobs, linkedin,
+           jobinja, jobvision, quera, ponisha, parscoders, relocateme, ats, jsearch, jooble, adzuna]
+
+
+# ---------------------------------------------------------------- storage + inbox
+def db():
+    c = sqlite3.connect(HERE / "jobs.db")
+    c.row_factory = sqlite3.Row
+    c.execute("create table if not exists jobs(id text primary key, fp text, source text, title text, company text, location text, "
+              "url text, posted text, score int, region text, descr text, fetched text, shown text, remote int)")
+    c.execute("create index if not exists fp on jobs(fp)")
+    return c
+
+
+def fingerprint(j):
+    norm = lambda s: re.sub(r"[^a-z0-9؀-ۿ]+", "", s.lower())
+    return norm(j["company"])[:30] + "|" + norm(j["title"])[:60]
+
+
+def store(c, jobs):
+    new = 0
+    for j in jobs:
+        if not j["url"] or not j["title"]:
+            continue
+        jid, fp = hashlib.sha1(j["url"].encode()).hexdigest()[:16], fingerprint(j)
+        if c.execute("select 1 from jobs where id=? or (fp=? and company!='')", (jid, fp)).fetchone():
+            continue
+        c.execute("insert into jobs values(?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)",
+                  (jid, fp, j["source"], j["title"], j["company"], j["location"], j["url"], j["posted"], score(j), region(j), j["descr"][:1500], TODAY, int(j["remote"])))
+        new += 1
+    c.commit()
+    return new
+
+
+ORDER = ["Gulf", "Iran", "Remote", "Europe", "Turkey", "Other", "USA"]
+
+
+def write_inbox(c, counts=None, everything=False):
+    m = CFG.get("min_score", 5)
+    where, args = ("", (m,)) if everything else ("and (shown is null or shown=?)", (m, TODAY))   # same-day reruns keep today's list
+    rows = c.execute(f"select * from jobs where score>=? {where} order by score desc, posted desc", args).fetchall()
+    hidden = c.execute("select count(*) from jobs where score<? and fetched=?", (m, TODAY)).fetchone()[0]
+    lines = [f"# Job inbox, {TODAY}", "",
+             f"{len(rows)} jobs at score >= {m}; {hidden} fetched today were hidden below the threshold "
+             f"(`python3 jobs.py inbox --all` rebuilds from everything stored).", ""]
+    if counts:
+        lines += ["Fetched today: " + ", ".join(f"{k} {tot} ({new} new)" for k, (tot, new) in sorted(counts.items(), key=lambda x: -x[1][0])), ""]
+    for reg in ORDER:
+        rs = [r for r in rows if r["region"] == reg]
+        if not rs:
+            continue
+        lines += [f"## {reg} ({len(rs)})", ""]
+        lines += [f"- **{r['score']}** · {r['title']} · {r['company'] or '?'} · {r['location'] or '?'} · {r['source']} · {r['posted'] or '?'} · [open]({r['url']})" for r in rs]
+        lines.append("")
+    if LOG:
+        lines += ["## Source errors", ""] + [f"- {l}" for l in LOG] + [""]
+    text = "\n".join(lines)
+    (HERE / "inbox").mkdir(exist_ok=True)
+    (HERE / "inbox.md").write_text(text, encoding="utf-8")
+    (HERE / "inbox" / f"{TODAY}.md").write_text(text, encoding="utf-8")
+    fresh = [r for r in rows if r["shown"] is None]
+    c.execute("update jobs set shown=? where shown is null and score>=?", (TODAY, m))
+    c.commit()
+    return rows, fresh
+
+
+# ---------------------------------------------------------------- telegram
+FLAG = {"Gulf": "🇦🇪", "Iran": "🇮🇷", "Remote": "🌍", "Europe": "🇪🇺", "Turkey": "🇹🇷", "Other": "🗺", "USA": "🇺🇸"}
+
+
+def telegram_messages(rows, limit=40):
+    """Top rows grouped by region as Telegram HTML messages, each under the 4096-character limit."""
+    rows, esc, msgs = sorted(rows, key=lambda r: -r["score"])[:limit], html.escape, []
+    for reg in ORDER:
+        rs = [r for r in rows if r["region"] == reg]
+        if not rs:
+            continue
+        cur = f"{FLAG.get(reg, '')} <b>{reg}</b> ({len(rs)})\n"
+        for r in rs:
+            line = (f"\n<b>{r['score']}</b> · <a href=\"{esc(r['url'], quote=True)}\">{esc(r['title'])}</a>\n"
+                    f"{esc(r['company'] or '?')} · {esc(r['location'] or '?')} · {r['source']} · {r['posted'] or '?'}\n")
+            if len(cur) + len(line) > 4000:
+                msgs.append(cur)
+                cur = f"{FLAG.get(reg, '')} <b>{reg}</b> (continued)\n"
+            cur += line
+        msgs.append(cur)
+    return msgs
+
+
+def telegram(fresh):
+    tg = CFG.get("telegram", {})
+    if not tg.get("token") or not tg.get("chat_id"):
+        return
+    limit = tg.get("max_jobs", 40)
+    head = f"📬 <b>Job inbox {TODAY}</b>: {len(fresh)} new jobs at score ≥ {CFG.get('min_score', 5)}"
+    head += f". Top {limit} below, the rest are in inbox.md." if len(fresh) > limit else "."
+    for text in [head] + telegram_messages(fresh, limit):
+        try:
+            fetch_json(f"https://api.telegram.org/bot{tg['token']}/sendMessage",
+                       {"chat_id": tg["chat_id"], "text": text, "parse_mode": "HTML", "disable_web_page_preview": True})
+        except Exception as e:
+            log(f"telegram: {e}")
+            return
+        time.sleep(1)
+
+
+def chatid():
+    d = fetch_json(f"https://api.telegram.org/bot{CFG['telegram']['token']}/getUpdates")
+    chats = {(u.get("message") or u.get("channel_post") or {}).get("chat", {}).get("id") for u in d.get("result", [])} - {None}
+    print("chat ids that have messaged the bot:", sorted(chats) if chats else "none yet, send /start to the bot first")
+
+
+def run():
+    c, counts = db(), {}
+    with ThreadPoolExecutor(6) as ex:
+        results = list(ex.map(lambda fn: (fn.__name__, _safe(fn)), SOURCES))
+    for name, jobs in results:
+        counts[name] = (len(jobs), store(c, jobs))
+    rows, fresh = write_inbox(c, counts)
+    telegram(fresh)
+    print(f"{TODAY}: {sum(t for t, _ in counts.values())} fetched, {sum(nw for _, nw in counts.values())} new, {len(rows)} in inbox -> {HERE / 'inbox.md'}")
+
+
+def _safe(fn):
+    try:
+        return fn()
+    except Exception as e:
+        log(f"{fn.__name__}: {e}")
+        return []
+
+
+if __name__ == "__main__":
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "run"
+    if cmd == "run":
+        run()
+    elif cmd == "inbox":
+        print(len(write_inbox(db(), everything="--all" in sys.argv)[0]), "jobs written to inbox.md")
+    elif cmd == "chatid":
+        chatid()
+    elif cmd == "sources":
+        for r in db().execute("select source, count(*) n, sum(score>=?) good, max(fetched) last from jobs group by source order by n desc", (CFG.get("min_score", 5),)):
+            print(f"{r['source']:18s} {r['n']:5d} stored  {r['good']:4d} above threshold  last {r['last']}")
+    else:
+        print(__doc__)
