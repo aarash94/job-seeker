@@ -50,6 +50,20 @@
     "pages": 2,
     "delay": 3
   },
+  "netherlands": {
+    "keywords": [
+      "data engineer",
+      "data engineering",
+      "data scientist",
+      "data science",
+      "quant researcher",
+      "quantitative researcher",
+      "analytics engineer",
+      "research scientist",
+      "research engineer",
+      "mlops engineer"
+    ]
+  },
   "jobicy_tags": [
     "python",
     "backend",
@@ -64,7 +78,8 @@
       "kw",
       "qa",
       "sa",
-      "tr"
+      "tr",
+      "nl"
     ]
   },
   "jooble": {
@@ -76,7 +91,8 @@
       "Kuwait",
       "Doha",
       "Riyadh",
-      "Istanbul"
+      "Istanbul",
+      "Netherlands"
     ]
   },
   "adzuna": {

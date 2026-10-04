@@ -118,6 +118,9 @@ SKILLS = {  # title hits count double, description hits once
     "api": 1, "linux": 1, "sqlalchemy": 1, "microservice": 1, "grafana": 1, "prometheus": 1, "sentry": 1,
     "پایتون": 4, "جنگو": 3, "بک‌اند": 2, "بک اند": 2, "بکند": 2, "هوش مصنوعی": 3, "یادگیری ماشین": 3}
 TITLE_ONLY = {"go": 3, "ai": 2, "ml": 2, "intern": 1, "internship": 1}   # too ambiguous inside descriptions
+NETHERLANDS_SKILLS = {"data engineer": 3, "data engineering": 3, "data scientist": 3, "data science": 3,
+                     "analytics engineer": 3, "analytics engineering": 3, "research scientist": 3,
+                     "research engineer": 3, "mlops": 3}
 BONUS = {"relocation": 4, "relocate": 4, "visa": 4, "sponsorship": 3, "work permit": 3, "blue card": 3, "remote": 2,
          "worldwide": 1, "anywhere": 1}
 PENALTY = {"senior": 1, "lead": 1, "staff": 2, "principal": 2, "head of": 3, "manager": 2, "director": 3, "10+ years": 2,
@@ -146,8 +149,13 @@ def score(j):
     full = t + " " + d
     if not re.search(ROLE, t):
         return -99                       # title does not look like a software / AI / quant job
-    s = sum(w * 2 if has(k, t) else w if has(k, d) else 0 for k, w in SKILLS.items())
+    reg = region(j)
+    skills = {**SKILLS, **NETHERLANDS_SKILLS} if reg == "Netherlands" else SKILLS
+    s = sum(w * 2 if has(k, t) else w if has(k, d) else 0 for k, w in skills.items())
     s += sum(w * 2 for k, w in TITLE_ONLY.items() if has(k, t))
+    # The language is written Go; lower-case "go" in ordinary prose should not earn a bonus.
+    if reg == "Netherlands" and re.search(r"\bGo\b", j["descr"] or "") and not has("go", t) and not has("golang", full):
+        s += 3
     s = min(s, 20)
     s += sum(w for k, w in BONUS.items() if has(k, full))
     s -= sum(w for k, w in PENALTY.items() if has(k, t))
@@ -156,7 +164,6 @@ def score(j):
     s -= 4 * sum(1 for k in NON_TECH if has(k, t))          # not an engineering job, whatever the buzzwords
     if j.get("remote"):
         s += 1
-    reg = region(j)
     if reg == "Gulf":
         s += 2                           # priority region with a thin market
     if reg == "USA" and not j.get("remote"):
@@ -170,7 +177,8 @@ REGIONS = [
     ("Iran", r"iran|tehran|تهران|ایران|isfahan|shiraz|mashhad|tabriz|karaj"),
     ("Gulf", r"dubai|abu dhabi|sharjah|uae|united arab emirates|emirates|oman|muscat|kuwait|qatar|doha|saudi|riyadh|jeddah|dammam|bahrain|manama|gcc|middle east|mena"),
     ("Turkey", r"turkey|türkiye|istanbul|ankara|izmir"),
-    ("Europe", r"germany|berlin|munich|hamburg|netherlands|amsterdam|rotterdam|utrecht|portugal|lisbon|spain|barcelona|madrid|poland|warsaw|krakow|austria|vienna|switzerland|zurich|france|paris|belgium|brussels|ireland|dublin|uk|united kingdom|london|sweden|stockholm|denmark|copenhagen|norway|oslo|finland|helsinki|estonia|tallinn|czech|prague|hungary|budapest|luxembourg|malta|cyprus|limassol|italy|milan|lithuania|vilnius|romania|bulgaria|croatia|serbia|greece|athens|europe|eu|emea"),
+    ("Netherlands", r"netherlands|nederland|amsterdam|rotterdam|utrecht|the hague|den haag|eindhoven|delft|groningen|leiden|haarlem|tilburg|breda|arnhem|nijmegen|almere|amersfoort|enschede|maastricht|zaandam|hilversum|s-hertogenbosch|den bosch|zwolle|leeuwarden|apeldoorn|north holland|south holland"),
+    ("Europe", r"germany|berlin|munich|hamburg|portugal|lisbon|spain|barcelona|madrid|poland|warsaw|krakow|austria|vienna|switzerland|zurich|france|paris|belgium|brussels|ireland|dublin|uk|united kingdom|london|sweden|stockholm|denmark|copenhagen|norway|oslo|finland|helsinki|estonia|tallinn|czech|prague|hungary|budapest|luxembourg|malta|cyprus|limassol|italy|milan|lithuania|vilnius|romania|bulgaria|croatia|serbia|greece|athens|europe|eu|emea"),
     ("Remote", r"remote|anywhere|worldwide|global|distributed"),
     ("USA", r"united states|usa|new york|san francisco|california|texas|seattle|boston|chicago|austin|denver|los angeles|washington|florida|miami|atlanta|nyc|bay area|on-site"),
 ]
@@ -181,11 +189,19 @@ IRAN_SOURCES = ("jobinja", "jobvision", "quera", "ponisha", "parscoders")
 def region(j):
     if j["source"] in IRAN_SOURCES:
         return "Iran"
-    text = (j["location"] + " " + j["title"]).lower()
+    location = j["location"].lower()
+    text = location + " " + j["title"].lower()
     for name, rx in REGIONS:
-        if rx.search(text):
+        dutch_code = name == "Netherlands" and has("nl", location) and not has("canada", location)
+        if rx.search(text) or dutch_code:
             return name
     return "Remote" if j.get("remote") else "Other"
+
+
+def search_keywords(keywords, location):
+    """Keep each source's base searches and add data/quant terms only for Dutch locations."""
+    extra = CFG.get("netherlands", {}).get("keywords", []) if region(dict(source="", title="", location=location)) == "Netherlands" else []
+    return list(dict.fromkeys(keywords + extra))
 
 
 # ---------------------------------------------------------------- sources: remote boards with JSON APIs
@@ -305,7 +321,7 @@ def parse_linkedin(page, remote=False):
 
 def linkedin():
     cfg = CFG["linkedin"]
-    queries = [(kw, loc, "") for kw in cfg["keywords"] for loc in cfg["locations"]] + [(kw, "Worldwide", "&f_WT=2") for kw in cfg["keywords"]]
+    queries = [(kw, loc, "") for loc in cfg["locations"] for kw in search_keywords(cfg["keywords"], loc)] + [(kw, "Worldwide", "&f_WT=2") for kw in cfg["keywords"]]
     out = []
     for kw, loc, extra in queries:
         for start in range(0, cfg.get("pages", 2) * 10, 10):
@@ -456,12 +472,16 @@ def jsearch():   # Google Jobs aggregator: the only working route to Indeed, Bay
     if not key:
         return []
     out = []
-    for cc in CFG["jsearch"]["countries"]:
-        d = fetch_json(f"https://jsearch.p.rapidapi.com/search?query={urllib.parse.quote(CFG['jsearch']['query'])}&country={cc}&date_posted=week&num_pages=1",
-                       headers=[f"x-rapidapi-key: {key}", "x-rapidapi-host: jsearch.p.rapidapi.com"])
-        out += [job("jsearch/" + (j.get("job_publisher") or "web").lower(), j["job_title"], j.get("employer_name"),
-                    ", ".join(x for x in (j.get("job_city"), j.get("job_country")) if x), j.get("job_apply_link") or j.get("job_google_link"),
-                    j.get("job_posted_at_datetime_utc"), j.get("job_description"), j.get("job_is_remote")) for j in d.get("data", [])]
+    queries = [(kw, cc) for cc in CFG["jsearch"]["countries"] for kw in search_keywords([CFG["jsearch"]["query"]], cc)]
+    for kw, cc in queries:
+        try:
+            d = fetch_json(f"https://jsearch.p.rapidapi.com/search?query={urllib.parse.quote(kw)}&country={cc}&date_posted=week&num_pages=1",
+                           headers=[f"x-rapidapi-key: {key}", "x-rapidapi-host: jsearch.p.rapidapi.com"])
+            out += [job("jsearch/" + (j.get("job_publisher") or "web").lower(), j["job_title"], j.get("employer_name"),
+                        ", ".join(x for x in (j.get("job_city"), j.get("job_country")) if x), j.get("job_apply_link") or j.get("job_google_link"),
+                        j.get("job_posted_at_datetime_utc"), j.get("job_description"), j.get("job_is_remote")) for j in d.get("data", [])]
+        except Exception as e:
+            log(f"jsearch {kw}/{cc}: {type(e).__name__}")  # URLs in fetch errors may contain API keys.
     return out
 
 
@@ -470,10 +490,14 @@ def jooble():
     if not key:
         return []
     out = []
-    for loc in CFG["jooble"]["locations"]:
-        d = fetch_json(f"https://jooble.org/api/{key}", {"keywords": CFG["jooble"]["query"], "location": loc, "page": 1})
-        out += [job("jooble", j["title"], j.get("company"), j.get("location") or loc, j["link"], j.get("updated"), j.get("snippet"),
-                    "remote" in (str(j.get("type")) + j["title"]).lower()) for j in d.get("jobs", [])]
+    queries = [(kw, loc) for loc in CFG["jooble"]["locations"] for kw in search_keywords([CFG["jooble"]["query"]], loc)]
+    for kw, loc in queries:
+        try:
+            d = fetch_json(f"https://jooble.org/api/{key}", {"keywords": kw, "location": loc, "page": 1})
+            out += [job("jooble", j["title"], j.get("company"), j.get("location") or loc, j["link"], j.get("updated"), j.get("snippet"),
+                        "remote" in (str(j.get("type")) + j["title"]).lower()) for j in d.get("jobs", [])]
+        except Exception as e:
+            log(f"jooble {kw}/{loc}: {type(e).__name__}")
     return out
 
 
@@ -482,11 +506,15 @@ def adzuna():
     if not k.get("adzuna_app_id"):
         return []
     out = []
-    for cc in CFG["adzuna"]["countries"]:
-        d = fetch_json(f"https://api.adzuna.com/v1/api/jobs/{cc}/search/1?app_id={k['adzuna_app_id']}&app_key={k['adzuna_app_key']}"
-                       f"&what={urllib.parse.quote(CFG['adzuna']['query'])}&max_days_old=7&results_per_page=50&content-type=application/json")
-        out += [job("adzuna", j["title"], (j.get("company") or {}).get("display_name"), (j.get("location") or {}).get("display_name") or cc,
-                    j["redirect_url"], j.get("created"), j.get("description")) for j in d.get("results", [])]
+    queries = [(kw, cc) for cc in CFG["adzuna"]["countries"] for kw in search_keywords([CFG["adzuna"]["query"]], cc)]
+    for kw, cc in queries:
+        try:
+            d = fetch_json(f"https://api.adzuna.com/v1/api/jobs/{cc}/search/1?app_id={k['adzuna_app_id']}&app_key={k['adzuna_app_key']}"
+                           f"&what={urllib.parse.quote(kw)}&max_days_old=7&results_per_page=50&content-type=application/json")
+            out += [job("adzuna", j["title"], (j.get("company") or {}).get("display_name"), (j.get("location") or {}).get("display_name") or cc,
+                        j["redirect_url"], j.get("created"), j.get("description")) for j in d.get("results", [])]
+        except Exception as e:
+            log(f"adzuna {kw}/{cc}: {type(e).__name__}")
     return out
 
 
@@ -524,7 +552,7 @@ def store(c, jobs):
     return new
 
 
-ORDER = ["Gulf", "Iran", "Remote", "Europe", "Turkey", "Other", "USA"]
+ORDER = ["Gulf", "Iran", "Remote", "Netherlands", "Europe", "Turkey", "Other", "USA"]
 
 
 def write_inbox(c, counts=None, everything=False):
@@ -557,7 +585,7 @@ def write_inbox(c, counts=None, everything=False):
 
 
 # ---------------------------------------------------------------- telegram
-FLAG = {"Gulf": "🇦🇪", "Iran": "🇮🇷", "Remote": "🌍", "Europe": "🇪🇺", "Turkey": "🇹🇷", "Other": "🗺", "USA": "🇺🇸"}
+FLAG = {"Gulf": "🇦🇪", "Iran": "🇮🇷", "Remote": "🌍", "Netherlands": "🇳🇱", "Europe": "🇪🇺", "Turkey": "🇹🇷", "Other": "🗺", "USA": "🇺🇸"}
 
 
 def telegram_messages(rows, per_region=10):

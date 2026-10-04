@@ -1,5 +1,9 @@
 """One runnable check: python3 test_jobs.py"""
 import jobs
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlparse
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 LI = '''<li><div class="base-card" data-entity-urn="urn:li:jobPosting:1"><a class="base-card__full-link absolute" href="https://ae.linkedin.com/jobs/view/python-dev-1?position=1&amp;refId=x"><span class="sr-only">Python Developer</span></a>
 <div class="base-search-card__info"><h3 class="base-search-card__title"> Python Developer </h3><h4 class="base-search-card__subtitle"><a class="hidden-nested-link" href="https://ae.linkedin.com/company/acme"> Acme </a></h4>
@@ -58,3 +62,109 @@ assert jobs.next_run(mk(8, 0), ["08:30", "20:30"]) == mk(8, 30)
 assert jobs.next_run(mk(12, 0), ["08:30", "20:30"]) == mk(20, 30)
 assert jobs.next_run(mk(21, 0), ["08:30", "20:30"]) == mk(8, 30) + jobs.dt.timedelta(days=1)
 print("ok7")
+
+# Dutch jobs get their own digest, including feeds that return only a city or country code.
+for location in ("Netherlands", "Amsterdam", "Rotterdam", "Utrecht", "Eindhoven", "The Hague", "Delft",
+                 "Nederland", "NL", "Remote - Netherlands", "Amsterdam, NL"):
+    assert jobs.region(jobs.job("x", "Python Developer", "Acme", location, "https://a/nl")) == "Netherlands", location
+assert jobs.region(jobs.job("x", "Python Developer", "Acme", "Berlin, Germany", "https://a/de")) == "Europe"
+assert jobs.region(jobs.job("x", "Python Developer", "Acme", "Portland, USA", "https://a/us")) == "USA"
+assert jobs.region(jobs.job("x", "Research Engineer - NL Processing", "Acme", "Berlin, Germany", "https://a/de")) == "Europe"
+assert jobs.region(jobs.job("x", "Data Scientist", "Acme", "St. John's, NL, Canada", "https://a/ca")) == "Other"
+nl_rows = [dict(rows[0], region="Netherlands", title="Dutch Python Developer", location="Amsterdam"),
+           dict(rows[0], region="Europe", title="German Python Developer", location="Berlin")]
+nl_messages = jobs.telegram_messages(nl_rows)
+assert len(nl_messages) == 2 and "🇳🇱 <b>Netherlands</b>" in nl_messages[0], nl_messages
+assert "German Python Developer" not in nl_messages[0] and "Dutch Python Developer" not in nl_messages[1]
+print("ok Netherlands banner")
+
+# Data roles with no description still surface; Python/Go improve their rank.
+for title in ("Data Engineer", "Senior Data Engineer", "Data Engineering Intern", "Data Scientist",
+              "Senior Data Scientist", "Data Science Intern", "Analytics Engineer", "Research Scientist",
+              "Research Engineer", "MLOps Engineer", "Quant Researcher", "Quantitative Researcher"):
+    dutch = jobs.job("linkedin", title, "Acme", "Amsterdam", "https://a/data")
+    assert jobs.score(dutch) >= 5, (title, jobs.score(dutch))
+    if title == "Data Scientist":
+        for technology in ("Python", "Golang", "Go"):
+            assert jobs.score(dict(dutch, descr=technology)) > jobs.score(dutch), technology
+        assert jobs.score(dict(dutch, descr="We go beyond conventional approaches.")) == jobs.score(dutch)
+assert jobs.score(jobs.job("x", "Data Scientist", "Acme", "Berlin", "https://a/de")) == 0
+assert jobs.score(jobs.job("x", "Data Engineer - Scala", "Acme", "Amsterdam", "https://a/scala")) < 5
+assert jobs.score(jobs.job("x", "Marketing Data Science Intern", "Acme", "Amsterdam", "https://a/marketing")) < 5
+print("ok Netherlands scoring")
+
+# Added searches must reach Dutch sources without expanding other regions.
+search_cfg = {
+    "netherlands": {"keywords": ["data engineer", "data scientist", "quant researcher"]},
+    "linkedin": {"keywords": ["python", "golang"], "locations": ["Netherlands", "Germany"], "pages": 1, "delay": 0},
+    "keys": {"rapidapi": "test", "jooble": "test", "adzuna_app_id": "test", "adzuna_app_key": "test"},
+    "jsearch": {"query": "python developer", "countries": ["ae", "nl"]},
+    "jooble": {"query": "python developer", "locations": ["Dubai", "Netherlands"]},
+    "adzuna": {"query": "python developer", "countries": ["de", "nl"]},
+}
+with patch.object(jobs, "CFG", search_cfg), patch.object(jobs.time, "sleep"), patch.object(jobs, "fetch", return_value=LI) as requests:
+    jobs.linkedin()
+    queries = [parse_qs(urlparse(call.args[0]).query) for call in requests.call_args_list]
+    emitted = {(q["keywords"][0], q["location"][0], q.get("f_WT", [""])[0]) for q in queries}
+    assert emitted == {("python", "Netherlands", ""), ("golang", "Netherlands", ""),
+                       ("python", "Germany", ""), ("golang", "Germany", ""),
+                       ("python", "Worldwide", "2"), ("golang", "Worldwide", "2"),
+                       ("data engineer", "Netherlands", ""), ("data scientist", "Netherlands", ""),
+                       ("quant researcher", "Netherlands", "")}, emitted
+    assert all(q["f_TPR"] == ["r604800"] for q in queries)
+
+for source, elsewhere in ((jobs.jsearch, "ae"), (jobs.jooble, "Dubai"), (jobs.adzuna, "de")):
+    with patch.object(jobs, "CFG", search_cfg), patch.object(jobs, "fetch_json", return_value={"data": [], "jobs": [], "results": []}) as requests:
+        source()
+        emitted = []
+        for call in requests.call_args_list:
+            url = urlparse(call.args[0])
+            query = parse_qs(url.query)
+            if source == jobs.jooble:
+                emitted.append((call.args[1]["keywords"], call.args[1]["location"]))
+            elif source == jobs.jsearch:
+                emitted.append((query["query"][0], query["country"][0]))
+            else:
+                emitted.append((query["what"][0], url.path.split("/")[4]))
+        dutch_location = "Netherlands" if source == jobs.jooble else "nl"
+        assert set(emitted) == {("python developer", elsewhere), ("python developer", dutch_location),
+                                ("data engineer", dutch_location), ("data scientist", dutch_location),
+                                ("quant researcher", dutch_location)}, (source.__name__, emitted)
+print("ok Netherlands searches")
+
+# A failed extra request must retain base jobs and allow subsequent queries to finish.
+responses = [
+    (jobs.jsearch, {"data": [{"job_title": "Python Developer", "employer_name": "Acme", "job_publisher": "Example",
+                             "job_city": "Amsterdam", "job_country": "NL", "job_apply_link": "https://a/jsearch",
+                             "job_google_link": "", "job_posted_at_datetime_utc": jobs.TODAY,
+                             "job_description": "Python", "job_is_remote": False}]}),
+    (jobs.jooble, {"jobs": [{"title": "Python Developer", "company": "Acme", "location": "Amsterdam",
+                            "link": "https://a/jooble", "updated": jobs.TODAY, "snippet": "Python", "type": "Full-time"}]}),
+    (jobs.adzuna, {"results": [{"title": "Python Developer", "company": {"display_name": "Acme"},
+                               "location": {"display_name": "Amsterdam"}, "redirect_url": "https://a/adzuna",
+                               "created": jobs.TODAY, "description": "Python"}]}),
+]
+for source, response in responses:
+    with patch.object(jobs, "CFG", search_cfg), patch.object(jobs, "log"), patch.object(
+            jobs, "fetch_json", side_effect=[response, response, RuntimeError("query failed"), response, response]):
+        fetched = jobs._safe(source)
+        assert len(fetched) == 4 and all(j["title"] == "Python Developer" for j in fetched), (source.__name__, fetched)
+print("ok Netherlands query failures")
+
+# Re-scoring old Europe rows preserves delivery history and puts them in the Dutch inbox section.
+with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
+    connection = jobs.db()
+    jobs.store(connection, [jobs.job("linkedin", "Data Scientist", "Dutch Co", "Amsterdam", "https://a/dutch"),
+                            jobs.job("linkedin", "Python Developer", "German Co", "Berlin", "https://a/german")])
+    connection.execute("update jobs set region='Europe', score=0, shown='2026-09-20' where company='Dutch Co'")
+    connection.commit()
+    jobs.rescore(connection)
+    saved = connection.execute("select * from jobs where company='Dutch Co'").fetchone()
+    assert saved["region"] == "Netherlands" and saved["score"] >= 5
+    assert saved["shown"] == "2026-09-20" and saved["url"] == "https://a/dutch"
+    inbox_rows, fresh = jobs.write_inbox(connection, everything=True)
+    inbox_text = (Path(temp) / "inbox.md").read_text(encoding="utf-8-sig")
+    assert "## Netherlands (1)" in inbox_text and "## Europe (1)" in inbox_text, inbox_text
+    assert len(inbox_rows) == 2 and [row["company"] for row in fresh] == ["German Co"]
+    connection.close()
+print("ok Netherlands stored jobs")

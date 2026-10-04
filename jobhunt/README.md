@@ -8,6 +8,11 @@ What it looks for: Python back-end roles (Django, FastAPI, Flask), Odoo developm
 including internships, quant and fintech roles in Python or Go, and Go internships. Search terms live in `config.json`,
 scoring weights at the top of `jobs.py`.
 
+The Netherlands also has dedicated searches for data engineering, data science, analytics engineering, quantitative
+research, research engineering and MLOps. Relevant Dutch titles qualify even when the source omits a description;
+Python and Go mentions rank higher. Existing searches continue, and Dutch jobs have their own 🇳🇱 Netherlands group
+in Telegram and the Markdown inbox, separate from Europe.
+
 Python 3.9+ standard library only, plus the `curl` that ships with macOS, Linux and Windows 10+. Nothing to install.
 
 ## Sources
@@ -47,6 +52,9 @@ On a Windows VPS, register `serve.cmd` once so it starts in the background at ev
 Log: `logs\serve.log`. Stop it with `schtasks /End /TN JobSeekerBot`; after a `git pull`, stop and start it again so the
 new code loads.
 
+When upgrading to the Netherlands searches, run `python jobs.py rescore` once before restarting the bot. This moves
+stored Dutch jobs into the Netherlands group and applies the new scores while keeping their delivery history.
+
 On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
 
 ## Commands
@@ -66,5 +74,8 @@ On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
 - `max_age_days`: postings older than this are ignored, 90 by default.
 - `schedule.times` and `schedule.utc_offset`: when `serve` runs, 08:30 and 20:30 at UTC+03:30 by default.
 - `linkedin.locations`, `jsearch.countries`, `jooble.locations`, `adzuna.countries`: where to look.
+- `netherlands.keywords`: extra terms used only for Dutch locations on LinkedIn and the keyed aggregators. JSearch,
+  Jooble and Adzuna still need their optional API keys. Other regional search terms and scores stay the same.
 - `companies`: any employer that uses one of the supported ATS systems, keyed by its board token.
-- Scoring weights sit at the top of `jobs.py` (`SKILLS`, `BONUS`, `PENALTY`, `OTHER_STACK`). Delete `jobs.db` to re-score from scratch.
+- Scoring weights sit at the top of `jobs.py` (`SKILLS`, `NETHERLANDS_SKILLS`, `BONUS`, `PENALTY`, `OTHER_STACK`).
+  Run `python jobs.py rescore` after changing them to update stored jobs without losing delivery history.
