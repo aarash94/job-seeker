@@ -52,7 +52,7 @@ def log(msg):
 
 # ---------------------------------------------------------------- fetching
 # curl instead of urllib because Python 3.9's LibreSSL fails the TLS handshake on several sites (quera.org).
-def fetch(url, data=None, headers=(), retries=1):
+def fetch(url, data=None, headers=(), retries=2):
     cmd = ["curl", "-sSL", "--max-time", "45", "-A", UA, "-o", "-", "-w", "\n__CODE__%{http_code}",
            "-H", "Accept-Language: en-US,en;q=0.9,fa;q=0.8"]
     for h in headers:
@@ -66,13 +66,17 @@ def fetch(url, data=None, headers=(), retries=1):
         code = code.strip() or "000"
         if code == "200":
             return body
-        if code == "429" and attempt < retries:
-            time.sleep(30)
+        if attempt < retries and code in ("000", "429", "500", "502", "503", "504"):
+            time.sleep(5 if code == "000" else 30)
     raise RuntimeError(f"http {code} {url[:90]}")
 
 
 def fetch_json(url, data=None, headers=("Accept: application/json",)):
-    return json.loads(fetch(url, json.dumps(data) if data is not None else None, headers))
+    body = fetch(url, json.dumps(data) if data is not None else None, headers)
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"non-JSON response from {url[:90]} (first 200 chars: {body[:200]!r})")
 
 
 def strip(s):
