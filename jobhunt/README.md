@@ -1,17 +1,19 @@
 # jobhunt
 
-Daily job discovery for a Python / Odoo back-end engineer looking at Iran, the Gulf, relocation roles in Europe and
-remote work worldwide. Every morning it pulls about twenty sources, scores each posting against a keyword profile,
+Daily job discovery for a Python / Odoo back-end engineer looking at Iran, the Gulf, Europe, Canada, Australia,
+New Zealand and remote work worldwide. At the scheduled times it pulls about twenty sources, scores each posting against a keyword profile,
 writes a Markdown inbox and sends the new matches to a Telegram chat. Nothing is applied to automatically.
 
 What it looks for: Python back-end roles (Django, FastAPI, Flask), Odoo development, AI and machine-learning engineering
 including internships, quant and fintech roles in Python or Go, and Go internships. Search terms live in `config.json`,
 scoring weights at the top of `jobs.py`.
 
-The Netherlands also has dedicated searches for data engineering, data science, analytics engineering, quantitative
-research, research engineering and MLOps. Relevant Dutch titles qualify even when the source omits a description;
-Python and Go mentions rank higher. Existing searches continue, and Dutch jobs have their own 🇳🇱 Netherlands group
-in Telegram and the Markdown inbox, separate from Europe.
+The Netherlands, Canada, Belgium, Australia, New Zealand, Finland, Sweden, Norway and Denmark each have their own
+flagged group in Telegram and their own section in the Markdown inbox. Each country searches the full role profile
+plus data engineering, data science, analytics engineering, quantitative research, research engineering and MLOps.
+Relevant titles qualify even when the source omits a description; Python and Go mentions rank higher. Country names,
+common cities and country codes identify the groups; remote jobs restricted to a country stay in that country's group.
+The same employer/title can appear in different country groups, while duplicate listings within a group are suppressed.
 
 Python 3.9+ standard library only, plus the `curl` that ships with macOS, Linux and Windows 10+. Nothing to install.
 
@@ -21,14 +23,25 @@ Python 3.9+ standard library only, plus the `curl` that ships with macOS, Linux 
 - RemoteOK, Remotive, Himalayas, Jobicy, Working Nomads, We Work Remotely, Hacker News "Who is hiring",
   Arbeitnow, Landing.jobs, Relocate.me
 - Careers feeds of the companies in `config.json` (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, BambooHR, Personio)
+- [JobTech / Platsbanken](https://gitlab.com/arbetsformedlingen/job-ads/jobsearch-apis/-/blob/main/docs/GettingStartedJobSearchEN.md),
+  Sweden's public employment service: no key needed, up to 100 Swedish listings per search term.
+- Additional verified employer feeds: Spotify, Culture Amp, Rocket Lab, Collibra and Trustpilot. These add listings
+  in Sweden, Denmark, Belgium, Canada, Australia and New Zealand, alongside their other offices.
 - With free API keys in `secrets.json`: JSearch (reaches Indeed, Bayt, GulfTalent and Naukrigulf through Google Jobs),
   Jooble and Adzuna. Those four sites block scripts directly.
+
+LinkedIn, JSearch and Jooble are configured for all nine dedicated countries. Adzuna additionally searches Canada,
+Belgium, Australia and New Zealand; its [supported country list](https://developer.adzuna.com/activedocs) does not include
+Finland, Sweden, Norway or Denmark. The Hub was considered but blocked the verification request, so it is not enabled.
+Additional sources do not guarantee matches in every country on every run. The keyed aggregators remain optional;
+the expanded country/keyword combinations use more of their API quotas.
 
 ## Setup
 
 1. `git clone git@github.com:aarash94/job-seeker.git` and `cd job-seeker/jobhunt`
 2. Copy `secrets.example.json` to `secrets.json` and fill in what you have. Every entry is optional; an empty one skips that source.
-3. `python test_jobs.py` (prints `ok` lines), then `python jobs.py run`. The first run takes about three minutes. Open `inbox.md`
+3. `python test_jobs.py` (prints `ok` lines), then `python jobs.py run`. Expanded country searches take longer: LinkedIn
+   requests are paced and sources run sequentially with one worker. Open `inbox.md`
    in Notepad or VS Code; in PowerShell use `Get-Content inbox.md -Encoding UTF8` so Persian titles display correctly.
 
 ### Telegram
@@ -52,8 +65,9 @@ On a Windows VPS, register `serve.cmd` once so it starts in the background at ev
 Log: `logs\serve.log`. Stop it with `schtasks /End /TN JobSeekerBot`; after a `git pull`, stop and start it again so the
 new code loads.
 
-When upgrading to the Netherlands searches, run `python jobs.py rescore` once before restarting the bot. This moves
-stored Dutch jobs into the Netherlands group and applies the new scores while keeping their delivery history.
+When upgrading to the dedicated country searches, stop the bot, update the checkout, then run `python jobs.py rescore`
+once from `jobhunt` before restarting it. This moves stored jobs into the country groups and applies the new scores
+while keeping their delivery history. The next scheduled run rebuilds the inbox and sends new matches as usual.
 
 On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
 
@@ -74,8 +88,9 @@ On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
 - `max_age_days`: postings older than this are ignored, 90 by default.
 - `schedule.times` and `schedule.utc_offset`: when `serve` runs, 08:30 and 20:30 at UTC+03:30 by default.
 - `linkedin.locations`, `jsearch.countries`, `jooble.locations`, `adzuna.countries`: where to look.
-- `netherlands.keywords`: extra terms used only for Dutch locations on LinkedIn and the keyed aggregators. JSearch,
-  Jooble and Adzuna still need their optional API keys. Other regional search terms and scores stay the same.
+- `country_search.keywords`: extra terms shared by all nine dedicated countries on LinkedIn, JobTech and the keyed
+  aggregators, alongside the base `keywords`. The legacy `netherlands.keywords` is accepted when `country_search` is absent.
+  JSearch, Jooble and Adzuna still need their optional API keys. Other regional search terms and scores stay the same.
 - `companies`: any employer that uses one of the supported ATS systems, keyed by its board token.
-- Scoring weights sit at the top of `jobs.py` (`SKILLS`, `NETHERLANDS_SKILLS`, `BONUS`, `PENALTY`, `OTHER_STACK`).
+- Scoring weights sit at the top of `jobs.py` (`SKILLS`, `COUNTRY_SKILLS`, `BONUS`, `PENALTY`, `OTHER_STACK`).
   Run `python jobs.py rescore` after changing them to update stored jobs without losing delivery history.

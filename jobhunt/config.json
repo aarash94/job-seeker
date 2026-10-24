@@ -45,12 +45,20 @@
       "Turkey",
       "Cyprus",
       "Germany",
-      "Netherlands"
+      "Netherlands",
+      "Canada",
+      "Belgium",
+      "Australia",
+      "New Zealand",
+      "Finland",
+      "Sweden",
+      "Norway",
+      "Denmark"
     ],
     "pages": 2,
     "delay": 3
   },
-  "netherlands": {
+  "country_search": {
     "keywords": [
       "data engineer",
       "data engineering",
@@ -79,7 +87,15 @@
       "qa",
       "sa",
       "tr",
-      "nl"
+      "nl",
+      "ca",
+      "be",
+      "au",
+      "nz",
+      "fi",
+      "se",
+      "no",
+      "dk"
     ]
   },
   "jooble": {
@@ -92,7 +108,15 @@
       "Doha",
       "Riyadh",
       "Istanbul",
-      "Netherlands"
+      "Netherlands",
+      "Canada",
+      "Belgium",
+      "Australia",
+      "New Zealand",
+      "Finland",
+      "Sweden",
+      "Norway",
+      "Denmark"
     ]
   },
   "adzuna": {
@@ -102,7 +126,11 @@
       "de",
       "nl",
       "at",
-      "pl"
+      "pl",
+      "ca",
+      "be",
+      "au",
+      "nz"
     ]
   },
   "keys": {
@@ -128,13 +156,18 @@
       "careem": "Careem",
       "tamara": "Tamara",
       "bybit": "Bybit",
-      "okx": "OKX"
+      "okx": "OKX",
+      "cultureamp": "Culture Amp",
+      "rocketlab": "Rocket Lab",
+      "collibra": "Collibra",
+      "trustpilot": "Trustpilot"
     },
     "lever": {
       "blablacar": "BlaBlaCar",
       "finn": "FINN",
       "intropic": "Intropic",
-      "binance": "Binance"
+      "binance": "Binance",
+      "spotify": "Spotify"
     },
     "ashby": {
       "applike-group": "Applike Group",

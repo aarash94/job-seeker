@@ -13,7 +13,6 @@ the Telegram token and is merged over it. An empty key just skips that source.
 """
 import datetime as dt, email.utils, hashlib, html, json, re, sqlite3, subprocess, sys, time, urllib.parse
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -122,9 +121,9 @@ SKILLS = {  # title hits count double, description hits once
     "api": 1, "linux": 1, "sqlalchemy": 1, "microservice": 1, "grafana": 1, "prometheus": 1, "sentry": 1,
     "پایتون": 4, "جنگو": 3, "بک‌اند": 2, "بک اند": 2, "بکند": 2, "هوش مصنوعی": 3, "یادگیری ماشین": 3}
 TITLE_ONLY = {"go": 3, "ai": 2, "ml": 2, "intern": 1, "internship": 1}   # too ambiguous inside descriptions
-NETHERLANDS_SKILLS = {"data engineer": 3, "data engineering": 3, "data scientist": 3, "data science": 3,
-                     "analytics engineer": 3, "analytics engineering": 3, "research scientist": 3,
-                     "research engineer": 3, "mlops": 3}
+COUNTRY_SKILLS = {"data engineer": 3, "data engineering": 3, "data scientist": 3, "data science": 3,
+                  "analytics engineer": 3, "analytics engineering": 3, "research scientist": 3,
+                  "research engineer": 3, "mlops": 3}
 BONUS = {"relocation": 4, "relocate": 4, "visa": 4, "sponsorship": 3, "work permit": 3, "blue card": 3, "remote": 2,
          "worldwide": 1, "anywhere": 1}
 PENALTY = {"senior": 1, "lead": 1, "staff": 2, "principal": 2, "head of": 3, "manager": 2, "director": 3, "10+ years": 2,
@@ -154,11 +153,11 @@ def score(j):
     if not re.search(ROLE, t):
         return -99                       # title does not look like a software / AI / quant job
     reg = region(j)
-    skills = {**SKILLS, **NETHERLANDS_SKILLS} if reg == "Netherlands" else SKILLS
+    skills = {**SKILLS, **COUNTRY_SKILLS} if reg in COUNTRIES else SKILLS
     s = sum(w * 2 if has(k, t) else w if has(k, d) else 0 for k, w in skills.items())
     s += sum(w * 2 for k, w in TITLE_ONLY.items() if has(k, t))
     # The language is written Go; lower-case "go" in ordinary prose should not earn a bonus.
-    if reg == "Netherlands" and re.search(r"\bGo\b", j["descr"] or "") and not has("go", t) and not has("golang", full):
+    if reg in COUNTRIES and re.search(r"\bGo\b", j["descr"] or "") and not has("go", t) and not has("golang", full):
         s += 3
     s = min(s, 20)
     s += sum(w for k, w in BONUS.items() if has(k, full))
@@ -177,35 +176,98 @@ def score(j):
     return s
 
 
+# Explicit country names take precedence over cities and ambiguous codes (NL is also a Canadian province).
+COUNTRIES = {
+    "Netherlands": ("nl", r"netherlands|nederland", r"amsterdam|rotterdam|utrecht|the hague|den haag|eindhoven|delft|groningen|leiden|haarlem|tilburg|breda|arnhem|nijmegen|almere|amersfoort|enschede|maastricht|zaandam|hilversum|s-hertogenbosch|den bosch|zwolle|leeuwarden|apeldoorn|north holland|south holland"),
+    "Canada": ("ca", r"canada", r"toronto|vancouver|montreal|montréal|ottawa|calgary|edmonton|waterloo|quebec|québec|winnipeg|halifax|ontario|british columbia"),
+    "Belgium": ("be", r"belgium|belgië|belgie|belgique|belgien", r"brussels|bruxelles|brussel|antwerp|antwerpen|ghent|gent|leuven|liege|liège|namur|bruges|brugge|mechelen|louvain"),
+    "Australia": ("au", r"australia", r"sydney|melbourne|brisbane|perth|adelaide|canberra|hobart|gold coast|new south wales"),
+    "New Zealand": ("nz", r"new zealand|aotearoa", r"auckland|wellington|christchurch|dunedin|tauranga|waikato|warkworth|mahia"),
+    "Finland": ("fi", r"finland|suomi", r"helsinki|espoo|tampere|oulu|turku|vantaa|jyväskylä|jyvaskyla"),
+    "Sweden": ("se", r"sweden|sverige", r"stockholm|gothenburg|göteborg|goteborg|malmö|malmo|uppsala|lund|linköping|linkoping|västerås|vasteras"),
+    "Norway": ("no", r"norway|norge|noreg", r"oslo|bergen|trondheim|stavanger|tromsø|tromso|lysaker|fornebu"),
+    "Denmark": ("dk", r"denmark|danmark", r"copenhagen|københavn|kobenhavn|aarhus|århus|odense|aalborg|ålborg|lyngby|frederiksberg"),
+}
+COUNTRIES = {name: (code, re.compile(r"(?<!\w)(?:" + names + r")(?!\w)"),
+                    re.compile(r"(?<!\w)(?:" + cities + r")(?!\w)"))
+             for name, (code, names, cities) in COUNTRIES.items()}
+COUNTRY_NAMES = {code: name for name, (code, _, _) in COUNTRIES.items()}
+
 REGIONS = [
-    ("Iran", r"iran|tehran|تهران|ایران|isfahan|shiraz|mashhad|tabriz|karaj"),
-    ("Gulf", r"dubai|abu dhabi|sharjah|uae|united arab emirates|emirates|oman|muscat|kuwait|qatar|doha|saudi|riyadh|jeddah|dammam|bahrain|manama|gcc|middle east|mena"),
-    ("Turkey", r"turkey|türkiye|istanbul|ankara|izmir"),
-    ("Netherlands", r"netherlands|nederland|amsterdam|rotterdam|utrecht|the hague|den haag|eindhoven|delft|groningen|leiden|haarlem|tilburg|breda|arnhem|nijmegen|almere|amersfoort|enschede|maastricht|zaandam|hilversum|s-hertogenbosch|den bosch|zwolle|leeuwarden|apeldoorn|north holland|south holland"),
-    ("Europe", r"germany|berlin|munich|hamburg|portugal|lisbon|spain|barcelona|madrid|poland|warsaw|krakow|austria|vienna|switzerland|zurich|france|paris|belgium|brussels|ireland|dublin|uk|united kingdom|london|sweden|stockholm|denmark|copenhagen|norway|oslo|finland|helsinki|estonia|tallinn|czech|prague|hungary|budapest|luxembourg|malta|cyprus|limassol|italy|milan|lithuania|vilnius|romania|bulgaria|croatia|serbia|greece|athens|europe|eu|emea"),
-    ("Remote", r"remote|anywhere|worldwide|global|distributed"),
-    ("USA", r"united states|usa|new york|san francisco|california|texas|seattle|boston|chicago|austin|denver|los angeles|washington|florida|miami|atlanta|nyc|bay area|on-site"),
+    ("Iran", r"iran|ایران", r"tehran|تهران|isfahan|shiraz|mashhad|tabriz|karaj"),
+    ("Gulf", r"uae|united arab emirates|emirates|oman|kuwait|qatar|saudi|saudi arabia|bahrain",
+     r"dubai|abu dhabi|sharjah|muscat|doha|riyadh|jeddah|dammam|manama|gcc|middle east|mena"),
+    ("Turkey", r"turkey|türkiye", r"istanbul|ankara|izmir"),
+    ("Europe", r"germany|portugal|spain|poland|austria|switzerland|france|belgium|ireland|uk|united kingdom|sweden|denmark|norway|finland|estonia|czech|hungary|luxembourg|malta|cyprus|italy|lithuania|romania|bulgaria|croatia|serbia|greece",
+     r"berlin|munich|hamburg|lisbon|barcelona|madrid|warsaw|krakow|vienna|zurich|paris|brussels|dublin|london|stockholm|copenhagen|oslo|helsinki|tallinn|prague|budapest|limassol|milan|vilnius|athens|europe|eu|emea"),
+    ("Remote", r"remote|anywhere|worldwide|global|distributed", ""),
+    ("USA", r"united states|usa|us|california|texas|washington|florida",
+     r"new york|san francisco|seattle|boston|chicago|austin|denver|los angeles|miami|atlanta|nyc|bay area|on-site"),
 ]
-REGIONS = [(name, re.compile(r"(?<!\w)(?:" + rx + r")(?!\w)")) for name, rx in REGIONS]
+REGIONS = [(name, re.compile(r"(?<!\w)(?:" + countries + r")(?!\w)"),
+            re.compile(r"(?<!\w)(?:" + countries + ("|" + cities if cities else "") + r")(?!\w)"))
+           for name, countries, cities in REGIONS]
 IRAN_SOURCES = ("jobinja", "jobvision", "quera", "ponisha", "parscoders")
 
 
 def region(j):
     if j["source"] in IRAN_SOURCES:
         return "Iran"
-    location = j["location"].lower()
+    raw_location = j["location"].strip()
+    location = raw_location.lower()
+    for name, (_, names, _) in COUNTRIES.items():
+        if names.search(location):
+            return name
+    for name, country_names, _ in REGIONS:
+        if name != "Remote" and country_names.search(location):
+            return name
+    for name, (code, _, _) in COUNTRIES.items():
+        # CA is California in US addresses; other codes need a country-sized field, not a word in prose.
+        if code == "ca" and location != code and not COUNTRIES["Canada"][2].search(location):
+            continue
+        if location == code or re.search(r"[,/(-]\s*" + code + r"\s*\)?$", location):
+            return name
+    for name, (_, _, cities) in COUNTRIES.items():
+        if cities.search(location):
+            return name
+    if re.search(r",\s*CA$", raw_location):
+        return "USA"
     text = location + " " + j["title"].lower()
-    for name, rx in REGIONS:
-        dutch_code = name == "Netherlands" and has("nl", location) and not has("canada", location)
-        if rx.search(text) or dutch_code:
+    for name, _, rx in REGIONS:
+        if rx.search(text):
             return name
     return "Remote" if j.get("remote") else "Other"
 
 
 def search_keywords(keywords, location):
-    """Keep each source's base searches and add data/quant terms only for Dutch locations."""
-    extra = CFG.get("netherlands", {}).get("keywords", []) if region(dict(source="", title="", location=location)) == "Netherlands" else []
-    return list(dict.fromkeys(keywords + extra))
+    """Use the whole profile plus data/quant searches in the dedicated country groups."""
+    if region(dict(source="", title="", location=location)) not in COUNTRIES:
+        return list(dict.fromkeys(keywords))
+    extra = CFG.get("country_search", CFG.get("netherlands", {})).get("keywords", [])
+    return list(dict.fromkeys(keywords + CFG.get("keywords", []) + extra))
+
+
+def country_name(country):
+    """Expand structured country codes before they become ambiguous address text (CA/California)."""
+    country = country or ""
+    return COUNTRY_NAMES.get(country.lower(), country)
+
+
+# ---------------------------------------------------------------- sources: Swedish public employment service
+def jobtech():
+    out = []
+    for kw in search_keywords(CFG.get("keywords", []), "Sweden"):
+        try:
+            data = fetch_json("https://jobsearch.api.jobtechdev.se/search?" + urllib.parse.urlencode(
+                {"q": kw, "limit": 100, "country": "i46j_HmG_v64"}))
+            for j in data.get("hits", []):
+                address = j.get("workplace_address") or {}
+                out.append(job("jobtech", j.get("headline"), (j.get("employer") or {}).get("name"),
+                               ", ".join(x for x in (address.get("city") or address.get("municipality"), "Sweden") if x),
+                               j.get("webpage_url"), j.get("publication_date"), (j.get("description") or {}).get("text")))
+        except Exception as e:
+            log(f"jobtech {kw}: {type(e).__name__}")
+    return out
 
 
 # ---------------------------------------------------------------- sources: remote boards with JSON APIs
@@ -447,10 +509,10 @@ def ats():
         feeds.append((name, lambda tok=tok, name=name: [job("ashby", j["title"], name, j.get("location", ""), j["jobUrl"], j.get("publishedAt"), j.get("descriptionPlain", ""), j.get("isRemote"))
                                                         for j in fetch_json(f"https://api.ashbyhq.com/posting-api/job-board/{tok}")["jobs"]]))
     for tok, name in C.get("smartrecruiters", {}).items():
-        feeds.append((name, lambda tok=tok, name=name: [job("smartrecruiters", j["name"], name, ", ".join(x for x in ((j.get("location") or {}).get("city"), (j.get("location") or {}).get("country")) if x), f"https://jobs.smartrecruiters.com/{tok}/{j['id']}", j.get("releasedDate"), "", (j.get("location") or {}).get("remote"))
+        feeds.append((name, lambda tok=tok, name=name: [job("smartrecruiters", j["name"], name, ", ".join(x for x in ((j.get("location") or {}).get("city"), country_name((j.get("location") or {}).get("country"))) if x), f"https://jobs.smartrecruiters.com/{tok}/{j['id']}", j.get("releasedDate"), "", (j.get("location") or {}).get("remote"))
                                                         for kw in CFG["keywords"] for j in fetch_json(f"https://api.smartrecruiters.com/v1/companies/{tok}/postings?q={urllib.parse.quote(kw)}&limit=100")["content"]]))
     for tok, name in C.get("workable", {}).items():
-        feeds.append((name, lambda tok=tok, name=name: [job("workable", j["title"], name, ", ".join(x for x in (j.get("city"), j.get("country")) if x), j["url"], j.get("published_on"), j.get("description", ""), j.get("telecommuting"))
+        feeds.append((name, lambda tok=tok, name=name: [job("workable", j["title"], name, ", ".join(x for x in (j.get("city"), country_name(j.get("country"))) if x), j["url"], j.get("published_on"), j.get("description", ""), j.get("telecommuting"))
                                                         for j in fetch_json(f"https://apply.workable.com/api/v1/widget/accounts/{tok}?details=true")["jobs"]]))
     for tok, name in C.get("bamboohr", {}).items():
         feeds.append((name, lambda tok=tok, name=name: [job("bamboohr", j["jobOpeningName"], name, ", ".join(str(x) for x in ((j.get("location") or {}).get("city"), (j.get("location") or {}).get("state")) if x), f"https://{tok}.bamboohr.com/careers/{j['id']}", "", j.get("departmentLabel", ""), j.get("isRemote"))
@@ -482,7 +544,8 @@ def jsearch():   # Google Jobs aggregator: the only working route to Indeed, Bay
             d = fetch_json(f"https://jsearch.p.rapidapi.com/search?query={urllib.parse.quote(kw)}&country={cc}&date_posted=week&num_pages=1",
                            headers=[f"x-rapidapi-key: {key}", "x-rapidapi-host: jsearch.p.rapidapi.com"])
             out += [job("jsearch/" + (j.get("job_publisher") or "web").lower(), j["job_title"], j.get("employer_name"),
-                        ", ".join(x for x in (j.get("job_city"), j.get("job_country")) if x), j.get("job_apply_link") or j.get("job_google_link"),
+                        ", ".join(x for x in (j.get("job_city"), country_name(j.get("job_country") or cc.upper())) if x),
+                        j.get("job_apply_link") or j.get("job_google_link"),
                         j.get("job_posted_at_datetime_utc"), j.get("job_description"), j.get("job_is_remote")) for j in d.get("data", [])]
         except Exception as e:
             log(f"jsearch {kw}/{cc}: {type(e).__name__}")  # URLs in fetch errors may contain API keys.
@@ -498,7 +561,7 @@ def jooble():
     for kw, loc in queries:
         try:
             d = fetch_json(f"https://jooble.org/api/{key}", {"keywords": kw, "location": loc, "page": 1})
-            out += [job("jooble", j["title"], j.get("company"), j.get("location") or loc, j["link"], j.get("updated"), j.get("snippet"),
+            out += [job("jooble", j["title"], j.get("company"), ", ".join(x for x in (j.get("location"), loc) if x), j["link"], j.get("updated"), j.get("snippet"),
                         "remote" in (str(j.get("type")) + j["title"]).lower()) for j in d.get("jobs", [])]
         except Exception as e:
             log(f"jooble {kw}/{loc}: {type(e).__name__}")
@@ -515,14 +578,15 @@ def adzuna():
         try:
             d = fetch_json(f"https://api.adzuna.com/v1/api/jobs/{cc}/search/1?app_id={k['adzuna_app_id']}&app_key={k['adzuna_app_key']}"
                            f"&what={urllib.parse.quote(kw)}&max_days_old=7&results_per_page=50&content-type=application/json")
-            out += [job("adzuna", j["title"], (j.get("company") or {}).get("display_name"), (j.get("location") or {}).get("display_name") or cc,
+            out += [job("adzuna", j["title"], (j.get("company") or {}).get("display_name"),
+                        ", ".join(x for x in ((j.get("location") or {}).get("display_name"), country_name(cc.upper())) if x),
                         j["redirect_url"], j.get("created"), j.get("description")) for j in d.get("results", [])]
         except Exception as e:
             log(f"adzuna {kw}/{cc}: {type(e).__name__}")
     return out
 
 
-SOURCES = [remoteok, remotive, himalayas, jobicy, workingnomads, arbeitnow, weworkremotely, hn_hiring, landingjobs, linkedin,
+SOURCES = [remoteok, remotive, himalayas, jobicy, workingnomads, arbeitnow, weworkremotely, hn_hiring, landingjobs, jobtech, linkedin,
            jobinja, jobvision, quera, ponisha, parscoders, relocateme, ats, jsearch, jooble, adzuna]
 
 
@@ -547,7 +611,7 @@ def store(c, jobs):
         if not j["url"] or not j["title"] or (j["posted"] and j["posted"] < cutoff):
             continue
         jid, fp = hashlib.sha1(j["url"].encode()).hexdigest()[:16], fingerprint(j)
-        if c.execute("select 1 from jobs where id=? or (fp=? and company!='')", (jid, fp)).fetchone():
+        if c.execute("select 1 from jobs where id=? or (fp=? and region=? and company!='')", (jid, fp, region(j))).fetchone():
             continue
         c.execute("insert into jobs values(?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)",
                   (jid, fp, j["source"], j["title"], j["company"], j["location"], j["url"], j["posted"], score(j), region(j), j["descr"][:1500], TODAY, int(j["remote"])))
@@ -556,7 +620,7 @@ def store(c, jobs):
     return new
 
 
-ORDER = ["Gulf", "Iran", "Remote", "Netherlands", "Europe", "Turkey", "Other", "USA"]
+ORDER = ["Gulf", "Iran", "Remote", *COUNTRIES, "Europe", "Turkey", "Other", "USA"]
 
 
 def write_inbox(c, counts=None, everything=False):
@@ -589,7 +653,9 @@ def write_inbox(c, counts=None, everything=False):
 
 
 # ---------------------------------------------------------------- telegram
-FLAG = {"Gulf": "🇦🇪", "Iran": "🇮🇷", "Remote": "🌍", "Netherlands": "🇳🇱", "Europe": "🇪🇺", "Turkey": "🇹🇷", "Other": "🗺", "USA": "🇺🇸"}
+FLAG = {"Gulf": "🇦🇪", "Iran": "🇮🇷", "Remote": "🌍", "Netherlands": "🇳🇱", "Canada": "🇨🇦", "Belgium": "🇧🇪",
+        "Australia": "🇦🇺", "New Zealand": "🇳🇿", "Finland": "🇫🇮", "Sweden": "🇸🇪", "Norway": "🇳🇴", "Denmark": "🇩🇰",
+        "Europe": "🇪🇺", "Turkey": "🇹🇷", "Other": "🗺", "USA": "🇺🇸"}
 
 
 def telegram_messages(rows, per_region=10):
@@ -653,10 +719,9 @@ def run():
     global TODAY
     TODAY, c, counts = dt.datetime.now(_tz()).date().isoformat(), db(), {}   # per run, not per process start
     LOG.clear()
-    with ThreadPoolExecutor(6) as ex:
-        results = list(ex.map(lambda fn: (fn.__name__, _safe(fn)), SOURCES))
-    for name, jobs in results:
-        counts[name] = (len(jobs), store(c, jobs))
+    for source in SOURCES:
+        found = _safe(source)
+        counts[source.__name__] = (len(found), store(c, found))
     rows, fresh = write_inbox(c, counts)
     telegram(fresh)
     print(f"{TODAY}: {sum(t for t, _ in counts.values())} fetched, {sum(nw for _, nw in counts.values())} new, {len(rows)} in inbox -> {HERE / 'inbox.md'}")

@@ -70,7 +70,7 @@ for location in ("Netherlands", "Amsterdam", "Rotterdam", "Utrecht", "Eindhoven"
 assert jobs.region(jobs.job("x", "Python Developer", "Acme", "Berlin, Germany", "https://a/de")) == "Europe"
 assert jobs.region(jobs.job("x", "Python Developer", "Acme", "Portland, USA", "https://a/us")) == "USA"
 assert jobs.region(jobs.job("x", "Research Engineer - NL Processing", "Acme", "Berlin, Germany", "https://a/de")) == "Europe"
-assert jobs.region(jobs.job("x", "Data Scientist", "Acme", "St. John's, NL, Canada", "https://a/ca")) == "Other"
+assert jobs.region(jobs.job("x", "Data Scientist", "Acme", "St. John's, NL, Canada", "https://a/ca")) == "Canada"
 nl_rows = [dict(rows[0], region="Netherlands", title="Dutch Python Developer", location="Amsterdam"),
            dict(rows[0], region="Europe", title="German Python Developer", location="Berlin")]
 nl_messages = jobs.telegram_messages(nl_rows)
@@ -168,3 +168,145 @@ with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
     assert len(inbox_rows) == 2 and [row["company"] for row in fresh] == ["German Co"]
     connection.close()
 print("ok Netherlands stored jobs")
+
+# Country groups must work for country names, city-only feeds and ISO codes.
+countries = {
+    "Canada": ("ca", "Toronto", "Vancouver", "Montréal", "Ottawa", "London, Ontario, Canada", "St. John's, NL, Canada"),
+    "Belgium": ("be", "Brussels", "Bruxelles", "Antwerp", "Gent", "Leuven", "België", "Belgique"),
+    "Australia": ("au", "Sydney", "Melbourne", "Brisbane", "Perth", "Canberra"),
+    "New Zealand": ("nz", "Auckland", "Wellington", "Christchurch", "Hamilton, New Zealand"),
+    "Finland": ("fi", "Helsinki", "Espoo", "Tampere", "Oulu", "Suomi"),
+    "Sweden": ("se", "Stockholm", "Gothenburg", "Göteborg", "Malmö", "Sverige"),
+    "Norway": ("no", "Oslo", "Bergen", "Trondheim", "Stavanger", "Norge"),
+    "Denmark": ("dk", "Copenhagen", "København", "Aarhus", "Odense", "Danmark"),
+}
+for country, locations in countries.items():
+    coded_city = ("Toronto" if country == "Canada" else "Example City") + ", " + locations[0].upper()
+    for location in (country, "Remote - " + country, *locations, coded_city):
+        example = jobs.job("x", "Data Scientist", "Acme", location, "https://a/country")
+        assert jobs.region(example) == country, (location, jobs.region(example))
+        assert jobs.score(example) >= 5, (country, jobs.score(example))
+    for title in ("Data Engineer", "Data Engineering Intern", "Data Scientist", "Data Science Intern",
+                  "Analytics Engineer", "Research Scientist", "Research Engineer", "MLOps Engineer", "Quant Researcher"):
+        example = jobs.job("x", title, "Acme", country, "https://a/data")
+        assert jobs.score(example) >= 5, (country, title, jobs.score(example))
+        assert jobs.score(dict(example, descr="Python and Go")) > jobs.score(example)
+    assert jobs.score(jobs.job("x", "Marketing Data Science Intern", "Acme", country, "https://a/marketing")) < 5
+    assert jobs.score(jobs.job("x", "Data Engineer - Scala", "Acme", country, "https://a/scala")) < 5
+
+for location, expected in (("San Francisco, CA", "USA"), ("Los Angeles, CA, US", "USA"),
+                           ("Long Beach, CA", "USA"), ("Pasadena, CA", "USA"),
+                           ("Vancouver, Washington, United States", "USA"), ("Waterloo, Iowa, USA", "USA"),
+                           ("Melbourne, Florida, USA", "USA"), ("Perth, UK", "Europe"),
+                           ("Bergen, Germany", "Europe"),
+                           ("Portland, USA", "USA"), ("Vienna, Austria", "Europe"),
+                           ("Remote - Europe", "Europe"), ("London, UK", "Europe"),
+                           ("No office, worldwide", "Remote"), ("Seattle, WA, USA", "USA")):
+    assert jobs.region(jobs.job("x", "Python Developer - Canada team", "Acme", location, "https://a/edge")) == expected, location
+print("ok country grouping and scoring")
+
+# The live configuration must actually search each country for the whole role profile.
+for country, locations in countries.items():
+    assert country in jobs.CFG["linkedin"]["locations"] and country in jobs.CFG["jooble"]["locations"]
+    assert locations[0] in jobs.CFG["jsearch"]["countries"]
+    assert {"python", "odoo", "golang", "machine learning", "data engineer", "data scientist", "mlops engineer"} <= set(
+        jobs.search_keywords(["python developer"], locations[0]))
+assert {"ca", "be", "au", "nz"} <= set(jobs.CFG["adzuna"]["countries"])
+assert not {"fi", "se", "no", "dk"} & set(jobs.CFG["adzuna"]["countries"])
+assert jobs.search_keywords(["python developer"], "Germany") == ["python developer"]
+
+expanded_cfg = dict(search_cfg, country_search={"keywords": ["data scientist"]}, keywords=["python", "odoo"])
+expanded_cfg.update(
+    linkedin={"keywords": ["python"], "locations": list(countries), "pages": 1, "delay": 0},
+    jsearch={"query": "python developer", "countries": [v[0] for v in countries.values()]},
+    jooble={"query": "python developer", "locations": list(countries)},
+    adzuna={"query": "python developer", "countries": ["ca", "be", "au", "nz"]})
+for source in (jobs.linkedin, jobs.jsearch, jobs.jooble, jobs.adzuna):
+    with patch.object(jobs, "CFG", expanded_cfg), patch.object(jobs.time, "sleep"), patch.object(
+            jobs, "fetch", return_value=LI) as html_requests, patch.object(
+            jobs, "fetch_json", return_value={"data": [], "jobs": [], "results": []}) as json_requests:
+        source()
+        emitted = []
+        for call in (html_requests if source == jobs.linkedin else json_requests).call_args_list:
+            url, query = urlparse(call.args[0]), parse_qs(urlparse(call.args[0]).query)
+            if source == jobs.linkedin:
+                emitted.append((query["keywords"][0], query["location"][0]))
+            elif source == jobs.jooble:
+                emitted.append((call.args[1]["keywords"], call.args[1]["location"]))
+            elif source == jobs.jsearch:
+                emitted.append((query["query"][0], query["country"][0]))
+            else:
+                emitted.append((query["what"][0], url.path.split("/")[4]))
+        locations = expanded_cfg[source.__name__]["locations" if source in (jobs.linkedin, jobs.jooble) else "countries"]
+        for location in locations:
+            assert ("odoo", location) in emitted and ("data scientist", location) in emitted, (source.__name__, emitted)
+print("ok country search dispatch")
+
+# Aggregators sometimes return ambiguous cities without a country; keep the query context.
+for source, response in (
+    (jobs.jsearch, {"data": [{"job_title": "Data Scientist", "job_city": "London", "job_apply_link": "https://a/ca"}]}),
+    (jobs.jooble, {"jobs": [{"title": "Data Scientist", "location": "London", "link": "https://a/ca"}]}),
+    (jobs.adzuna, {"results": [{"title": "Data Scientist", "location": {"display_name": "London, Ontario"}, "redirect_url": "https://a/ca"}]}),
+):
+    cfg = dict(search_cfg)
+    cfg[source.__name__] = {"query": "python", "locations" if source == jobs.jooble else "countries":
+                            ["Canada" if source == jobs.jooble else "ca"]}
+    with patch.object(jobs, "CFG", cfg), patch.object(jobs, "fetch_json", return_value=response):
+        fetched = source()
+        assert fetched and all(jobs.region(j) == "Canada" for j in fetched), (source.__name__, fetched)
+print("ok aggregator country context")
+
+# Same employer/title in two countries survives; another source for the same country does not.
+# Rescoring legacy rows keeps shown history and allows later cross-country postings.
+with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
+    connection = jobs.db()
+    postings = [jobs.job("linkedin", "Data Scientist", "Global Co", country, "https://a/" + country.replace(" ", ""))
+                for country in ("Netherlands", *countries)]
+    assert jobs.store(connection, postings) == 9
+    assert jobs.store(connection, [dict(j, source="adzuna", url=j["url"] + "/copy") for j in postings]) == 0
+    connection.execute("update jobs set region='Europe', score=0, shown='2026-09-20'")
+    connection.commit()
+    jobs.rescore(connection)
+    saved = connection.execute("select * from jobs").fetchall()
+    assert len(saved) == 9 and all(r["shown"] == "2026-09-20" and r["score"] >= 5 for r in saved)
+    messages = jobs.telegram_messages(saved)
+    assert len(messages) == 9
+    for country in ("Netherlands", *countries):
+        assert sum("<b>" + country + "</b>" in message for message in messages) == 1, (country, messages)
+    inbox_rows, fresh = jobs.write_inbox(connection, everything=True)
+    inbox_text = (Path(temp) / "inbox.md").read_text(encoding="utf-8-sig")
+    assert len(inbox_rows) == 9 and not fresh
+    assert all("## " + country + " (1)" in inbox_text for country in ("Netherlands", *countries))
+    assert jobs.store(connection, [dict(postings[1], location="Sydney", url="https://a/australian-copy")]) == 0
+    connection.close()
+print("ok country storage and digests")
+
+# JobTech normalizes Swedish government listings and retains good results after a query fails.
+swedish = {"hits": [{"headline": "Data Scientist", "webpage_url": "https://arbetsformedlingen.se/platsbanken/annonser/123",
+                     "publication_date": jobs.TODAY + "T10:00:00", "employer": {"name": "Example AB"},
+                     "description": {"text": "Python and machine learning"},
+                     "workplace_address": {"city": "GÄVLE", "country": "Sverige", "country_concept_id": "i46j_HmG_v64"}}]}
+with patch.object(jobs, "CFG", {"keywords": ["python"], "country_search": {"keywords": ["data scientist", "research engineer"]}}), patch.object(
+        jobs, "fetch_json", side_effect=[swedish, RuntimeError("unavailable"), swedish]) as requests, patch.object(jobs, "log"):
+    fetched = jobs.jobtech()
+    assert len(fetched) == 2 and all(jobs.region(j) == "Sweden" and jobs.score(j) >= 5 for j in fetched)
+    assert fetched[0]["company"] == "Example AB" and fetched[0]["posted"] == jobs.TODAY
+    assert fetched[0]["url"] == "https://arbetsformedlingen.se/platsbanken/annonser/123"
+    queries = [parse_qs(urlparse(call.args[0]).query) for call in requests.call_args_list]
+    assert {q["q"][0] for q in queries} == {"python", "data scientist", "research engineer"}
+    assert all(q["country"] == ["i46j_HmG_v64"] and int(q["limit"][0]) <= 100 for q in queries)
+print("ok JobTech source")
+
+# SmartRecruiters supplies lowercase ISO codes, including cities outside the alias list.
+ats_jobs = {"content": [{"id": str(i), "name": "Data Scientist", "releasedDate": jobs.TODAY,
+                         "location": {"city": city, "country": code}}
+                        for i, (city, code) in enumerate((("Hoofddorp", "nl"), ("Hamilton", "nz"), ("Pori", "fi"), ("Kitchener", "ca")))]}
+with patch.object(jobs, "CFG", {"keywords": ["python"], "companies": {"smartrecruiters": {"example": "Example"}}}), patch.object(
+        jobs, "fetch_json", return_value=ats_jobs):
+    fetched = jobs.ats()
+    assert [jobs.region(j) for j in fetched] == ["Netherlands", "New Zealand", "Finland", "Canada"], fetched
+with patch.object(jobs, "CFG", {"companies": {"workable": {"example": "Example"}}}), patch.object(
+        jobs, "fetch_json", return_value={"jobs": [{"title": "Data Scientist", "city": "Kitchener", "country": "CA", "url": "https://a/canadian"}]}):
+    fetched = jobs.ats()
+    assert len(fetched) == 1 and jobs.region(fetched[0]) == "Canada" and jobs.score(fetched[0]) >= 5, fetched
+print("ok ATS country codes")
