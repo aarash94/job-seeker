@@ -1,0 +1,12 @@
+<!doctype html><html><body>
+<h1>Python Backend Engineer</h1><p>We offer visa sponsorship and relocation assistance.</p>
+<form id="newsletter"><label>Email <input type="email" required></label><button type="submit">Subscribe</button></form>
+<form id="application"><label>Name <input required></label><label>Email <input type="email" required></label>
+<label>Resume <input type="file" required></label><button type="submit">Submit application</button></form>
+<script>
+window.newsletterSubmitted = false; window.applicationSubmitted = false;
+newsletter.addEventListener('submit', e => { e.preventDefault(); window.newsletterSubmitted = true;
+  document.body.insertAdjacentHTML('beforeend','<p>Successfully submitted</p>'); });
+application.addEventListener('submit', e => { e.preventDefault(); window.applicationSubmitted = true;
+  document.body.insertAdjacentHTML('beforeend','<p>Application submitted</p>'); });
+</script></body></html>

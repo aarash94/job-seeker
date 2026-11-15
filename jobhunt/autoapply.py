@@ -19,12 +19,12 @@ from pathlib import Path
 import jobs
 from ai_fit import assess, deepseek_json, draft_answer
 from applicant import cv_facts, load_applicant
-from applications import drain_queue, requeue_review
+from applications import drain_queue, requeue_review, reserve_resolved, recover_interrupted
 from eligibility import hard_exclusion, location_path
 
 
-WRITABLE_QUESTIONS = re.compile(r"\b(?:describe|tell us|experience|motivation|why|cover letter)\b", re.I)
-PERSONAL_QUESTIONS = re.compile(r"\b(?:salary|compensation|notice period|start date|disability|ethnicity|gender|veteran|citizenship|nationality)\b", re.I)
+WRITABLE_QUESTIONS = re.compile(r"\b(?:describe|tell us|experience)\b", re.I)
+PERSONAL_QUESTIONS = re.compile(r"\b(?:salary|compensation|notice period|start date|disability|ethnicity|gender|veteran|citizenship|nationality|why|motivation|cover letter)\b", re.I)
 
 
 def acquire_lock(path: Path):
@@ -50,7 +50,7 @@ def _iran_available(page, text: str) -> bool:
     return bool(re.search(r"\b(?:including|includes|accepts applicants from)\s+iran\b", text, re.I))
 
 
-def process_one(job: dict, applicant: dict, facts: str, page, request_json=deepseek_json, dry_run=True) -> dict:
+def process_one(job: dict, applicant: dict, facts: str, page, request_json=deepseek_json, dry_run=True, reserve=None) -> dict:
     exclusion = hard_exclusion(job)
     if exclusion:
         return {"state": "skipped", "reason": exclusion, "url": job["url"]}
@@ -78,6 +78,11 @@ def process_one(job: dict, applicant: dict, facts: str, page, request_json=deeps
         return {"state": "needs_review", "reason": "AI fit check unavailable or invalid", "url": form["url"]}
     if not fit["eligible"]:
         return {"state": "skipped", "reason": fit["reason"], "url": form["url"]}
+    if not dry_run:
+        if reserve is None:
+            return {"state": "needs_review", "reason": "employer application identity was not reserved", "url": form["url"]}
+        if not reserve(form["url"]):
+            return {"state": "skipped", "reason": "duplicate employer requisition", "url": form["url"]}
     answers = dict(fit["short_answers"])
     for _ in range(4):
         result = submit_form(form, applicant, answers, page, dry_run=dry_run)
@@ -105,7 +110,9 @@ def _write_report(conn):
     lines = ["# Application status", "", "An `applied` entry requires a visible submission confirmation. "
              "`uncertain` entries must be checked manually before any retry.", ""]
     for row in rows:
-        lines.append(f"- **{row['state']}** · {row['company']} · {row['title']} · [posting]({row['url']}) · "
+        detail = (f" · [form]({row['form_url']})" if row["form_url"] else "")
+        detail += (f" · confirmation: {row['evidence']}" if row["evidence"] else "")
+        lines.append(f"- **{row['state']}** · {row['company']} · {row['title']} · [posting]({row['url']}){detail} · "
                      f"ID `{row['id']}` · {row['reason']} · {row['updated_at']}")
     path = jobs.HERE / "applications.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -167,11 +174,18 @@ def main(argv=None):
     if not args.queued:
         jobs.run(queue_applications=True)
     conn = jobs.db()
+    interrupted = conn.execute("select a.id, j.company, j.title, j.url from applications a join jobs j on j.id=a.job_id "
+                               "where a.state='checking'").fetchall()
+    recover_interrupted(conn)
+    if interrupted:
+        _write_report(conn)
+        _telegram_results([(dict(row), {"state": "uncertain", "reason": "interrupted during application", "url": row["url"]})
+                           for row in interrupted])
     if args.resume:
         requeue_review(conn, args.resume)
     rows = _queued(conn)
     if not rows:
-        print("No queued applications.")
+        print("No queued applications. Status:", _write_report(conn))
         conn.close()
         run_lock.close()
         return 0
@@ -197,7 +211,8 @@ def main(argv=None):
         def handle(row):
             page = context.new_page()
             try:
-                return process_one(row, applicant, facts, page, dry_run=not args.submit)
+                return process_one(row, applicant, facts, page, dry_run=not args.submit,
+                                   reserve=(lambda url: reserve_resolved(conn, row["id"], url)) if args.submit else None)
             finally:
                 page.close()
 

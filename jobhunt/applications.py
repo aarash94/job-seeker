@@ -2,10 +2,13 @@
 
 import datetime as dt
 import hashlib
+import re
 import sqlite3
 import urllib.parse
 
 from eligibility import hard_exclusion
+
+DIRECT_SOURCES = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "bamboohr", "personio"}
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -13,6 +16,12 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
                  "id text primary key, job_id text not null, state text not null, reason text not null default '', "
                  "evidence text not null default '', created_at text not null, updated_at text not null)")
     conn.execute("create index if not exists applications_state on applications(state)")
+    columns = {row[1] for row in conn.execute("pragma table_info(applications)")}
+    if "resolved_key" not in columns:
+        conn.execute("alter table applications add column resolved_key text")
+    if "form_url" not in columns:
+        conn.execute("alter table applications add column form_url text")
+    conn.execute("create unique index if not exists applications_resolved on applications(resolved_key)")
     conn.commit()
 
 
@@ -20,6 +29,8 @@ def _key(url: str) -> str:
     parsed = urllib.parse.urlsplit(url)
     host = (parsed.hostname or "").lower().removeprefix("www.")
     path = parsed.path.rstrip("/").lower()
+    if host.endswith("lever.co") or host.endswith("ashbyhq.com"):
+        path = re.sub(r"/(?:apply|application)$", "", path)
     # Preserve job IDs in query strings; discard only known tracking parameters.
     query = sorted((name.lower(), value) for name, value in urllib.parse.parse_qsl(parsed.query)
                    if not name.lower().startswith("utm_") and name.lower() not in {"ref", "refid", "source", "trk"})
@@ -45,12 +56,39 @@ def enqueue_new(conn: sqlite3.Connection, fetched_day: str, job_ids=None) -> int
             continue
         if not item["url"]:
             continue
+        existing = conn.execute("select id,state,reason from applications where job_id=?", (item["id"],)).fetchone()
+        if existing:
+            if (existing["state"] == "needs_review" and existing["reason"] == "LinkedIn Apply button type unresolved"
+                    and item["source"] in DIRECT_SOURCES):
+                now = dt.datetime.now(dt.timezone.utc).isoformat()
+                cursor = conn.execute("update applications set state='queued',reason='',updated_at=? where id=?",
+                                      (now, existing["id"]))
+                count += cursor.rowcount
+            continue
         now = dt.datetime.now(dt.timezone.utc).isoformat()
         cursor = conn.execute("insert or ignore into applications(id,job_id,state,created_at,updated_at) values(?,?,?,?,?)",
                               (_key(item["url"]), item["id"], "queued", now, now))
         count += cursor.rowcount
     conn.commit()
     return count
+
+
+def reserve_resolved(conn: sqlite3.Connection, application_id: str, form_url: str) -> bool:
+    """Claim the final employer requisition before any submit; duplicates cannot claim it."""
+    key = _key(form_url)
+    row = conn.execute("select resolved_key,state from applications where id=?", (application_id,)).fetchone()
+    if not row or row["state"] != "checking":
+        return False
+    if row["resolved_key"]:
+        return row["resolved_key"] == key
+    try:
+        cursor = conn.execute("update applications set resolved_key=?,form_url=? where id=? and state='checking' and resolved_key is null",
+                              (key, form_url, application_id))
+        conn.commit()
+        return cursor.rowcount == 1
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        return False
 
 
 def claim_next(conn: sqlite3.Connection):

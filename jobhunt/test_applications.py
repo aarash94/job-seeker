@@ -1,7 +1,7 @@
 """Run with python3 test_applications.py."""
 
 import sqlite3
-from applications import ensure_schema, enqueue_new, claim_next, finish, recover_interrupted, requeue_review
+from applications import ensure_schema, enqueue_new, claim_next, finish, recover_interrupted, requeue_review, reserve_resolved
 
 
 def database():
@@ -22,6 +22,10 @@ rows = [
 ]
 conn.executemany("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
 assert enqueue_new(conn, "2026-11-15", ["one", "two", "old", "iran"]) == 1
+assert conn.execute("select count(*) from applications").fetchone()[0] == 1
+conn.execute("update jobs set url='https://boards.greenhouse.io/acme/jobs/123' where id='one'")
+conn.commit()
+assert enqueue_new(conn, "2026-11-15", ["one"]) == 0
 assert conn.execute("select count(*) from applications").fetchone()[0] == 1
 conn.executemany("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)", [
     ("query-one", "workable", "Python Engineer", "Beta", "Berlin", "https://apply.example/jobs?id=10&utm_source=x", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
@@ -57,4 +61,31 @@ except ValueError:
     pass
 else:
     raise AssertionError("requeued an applied job")
+
+other = database()
+other.executemany("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)", [
+    ("lever", "lever", "Python Engineer", "Acme", "Berlin", "https://jobs.lever.co/acme/job-1", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
+    ("lever-apply", "lever", "Python Engineer", "Acme", "Berlin", "https://jobs.lever.co/acme/job-1/apply", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
+    ("indirect", "linkedin", "Python Engineer", "Acme", "Berlin", "https://linkedin.com/jobs/view/888", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
+])
+assert enqueue_new(other, "2026-11-15", ["lever", "lever-apply", "indirect"]) == 2
+first = claim_next(other)
+assert reserve_resolved(other, first["id"], "https://jobs.lever.co/acme/job-1/apply") is True
+finish(other, first["id"], "applied", "confirmed")
+second = claim_next(other)
+assert reserve_resolved(other, second["id"], "https://jobs.lever.co/acme/job-1") is False
+finish(other, second["id"], "skipped", "duplicate employer form")
+assert other.execute("select count(*) from applications where state='applied'").fetchone()[0] == 1
+
+upgraded = database()
+upgraded.execute("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                 ("linked", "linkedin", "Python Engineer", "Acme", "Berlin", "https://linkedin.com/jobs/view/100", "2026-11-15", "", 12, "Europe", "2026-11-15", 0))
+assert enqueue_new(upgraded, "2026-11-15", ["linked"]) == 1
+linked_application = claim_next(upgraded)
+finish(upgraded, linked_application["id"], "needs_review", "LinkedIn Apply button type unresolved")
+upgraded.execute("update jobs set source='greenhouse',url='https://boards.greenhouse.io/acme/jobs/100' where id='linked'")
+upgraded.commit()
+assert enqueue_new(upgraded, "2026-11-15", ["linked"]) == 1
+assert upgraded.execute("select count(*) from applications").fetchone()[0] == 1
+assert upgraded.execute("select state from applications").fetchone()[0] == "queued"
 print("ok application queue")

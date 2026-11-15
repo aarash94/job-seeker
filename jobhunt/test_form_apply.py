@@ -68,14 +68,40 @@ with TemporaryDirectory() as temp:
         assert newsletter["state"] == "needs_review"
         registration = resolve_form({**job, "url": (HERE / "fixtures/registration.html").as_uri()}, page)
         assert registration["state"] == "needs_review" and "registration" in registration["reason"]
+        questions = resolve_form({**job, "url": (HERE / "fixtures/application_questions.html").as_uri()}, page)
+        assert questions["state"] == "ready" and "Do you require visa sponsorship?" not in questions["text"]
         premature = resolve_form({**job, "url": (HERE / "fixtures/application_premature_success.html").as_uri()}, page)
         assert premature["state"] == "ready"
         result = submit_form(premature, applicant, {}, page, dry_run=False)
         assert result["state"] == "needs_review"
 
+        multiple = resolve_form({**job, "url": (HERE / "fixtures/multiple_forms.html").as_uri()}, page)
+        result = submit_form(multiple, applicant, {}, page, dry_run=False)
+        assert result["state"] == "applied" and page.evaluate("window.applicationSubmitted") is True, result
+        assert page.evaluate("window.newsletterSubmitted") is False
+
         ashby = resolve_form({**job, "source": "ashby", "url": (HERE / "fixtures/ashby.html").as_uri()}, page)
         assert ashby["state"] == "ready" and "relocation assistance" in ashby["text"]
         result = submit_form(ashby, applicant, {}, page, dry_run=False)
         assert result["state"] == "applied", result
+
+        for question, expected in (
+            ("Are you authorized to work in Germany?", "No"),
+            ("Do you require visa sponsorship?", "Yes"),
+            ("Will you require work authorization sponsorship?", "Yes"),
+            ("Can you work without visa sponsorship?", "No"),
+        ):
+            page.set_content("<form><label>" + question +
+                             "<select required><option value=''>Choose</option><option>Yes</option><option>No</option></select></label>"
+                             "<label>Resume <input type='file' required></label><button type='submit'>Submit application</button></form>")
+            form = {"state": "ready", "container": page.locator("form"), "url": page.url}
+            result = submit_form(form, applicant, {}, page, dry_run=True)
+            assert result["state"] == "ready" and page.locator("select").input_value() == expected, (question, result)
+        page.set_content("<form><label>Do you currently hold a valid work visa?"
+                         "<select required><option>Yes</option><option>No</option></select></label>"
+                         "<label>Resume <input type='file' required></label><button type='submit'>Submit application</button></form>")
+        result = submit_form({"state": "ready", "container": page.locator("form"), "url": page.url},
+                             applicant, {}, page, dry_run=True)
+        assert result["state"] == "needs_review" and "visa" in result["reason"].lower()
         browser.close()
 print("ok browser forms")

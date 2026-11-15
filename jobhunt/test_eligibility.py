@@ -25,10 +25,14 @@ assert location_path(posting(), "We offer relocation assistance but no visa spon
 assert location_path(posting(), "Visa sponsorship available. Relocation assistance is not provided") is None
 assert location_path(posting(), "Visa sponsorship is unavailable, but relocation assistance is offered") is None
 assert location_path(posting(), "Visa sponsorship is available") is None
+assert location_path(posting(), "Do you require visa sponsorship? Yes / No. Do you require relocation assistance? Yes / No.") is None
+assert location_path(posting(), "We cannot offer visa sponsorship or relocation assistance.") is None
 assert location_path(posting(location="Remote worldwide"), "Applicants worldwide, including Iran, may work remotely") == "remote_iran"
 assert location_path(posting(location="Remote worldwide"), "Applicants worldwide, including Iran, may work remotely; no visa sponsorship") == "remote_iran"
 assert location_path(posting(location="Remote worldwide"), "Remote worldwide except Iran") is None
 assert location_path(posting(location="Remote worldwide"), "Remote worldwide except residents of Iran") is None
 assert location_path(posting(location="Remote worldwide"), "Remote worldwide, but applicants must reside in the EU") is None
+assert location_path(posting(location="Remote"), "We serve customers worldwide. Remote position restricted to Germany.") is None
+assert location_path(posting(location="Remote"), "We serve customers worldwide.") is None
 assert location_path(posting(location="Remote"), "Remote role") is None
 print("ok eligibility")

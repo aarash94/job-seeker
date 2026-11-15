@@ -15,6 +15,7 @@ import datetime as dt, email.utils, hashlib, html, json, re, sqlite3, subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from eligibility import hard_exclusion
+from applications import DIRECT_SOURCES
 
 HERE = Path(__file__).resolve().parent
 
@@ -607,9 +608,6 @@ def db():
 def fingerprint(j):
     norm = lambda s: re.sub(r"[^a-z0-9؀-ۿ]+", "", s.lower())
     return norm(j["company"])[:30] + "|" + norm(j["title"])[:60]
-
-
-DIRECT_SOURCES = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "bamboohr", "personio"}
 
 
 def store(c, jobs, inserted_ids=None):

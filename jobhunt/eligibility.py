@@ -44,21 +44,30 @@ def location_path(job: dict, full_text: str) -> Optional[str]:
     """Return a plausible path; the actual form must still confirm Iran or sponsorship."""
     if hard_exclusion(job, full_text):
         return None
-    text = (job.get("location", "") + " " + full_text).lower()
+    location = job.get("location", "").lower()
+    text = location + ". " + full_text.lower()
     if re.search(r"\b(?:except|excluding|exclude|not available in)\s+(?:(?:residents|applicants)\s+(?:of|from)\s+)?iran\b", text):
         return None
     if re.search(r"\b(?:us|usa|eu|europe|uk|canada)\s+only\b", text):
         return None
     if re.search(r"\bmust\s+(?:be\s+located|reside|live|work)\s+in\s+(?:the\s+)?(?:us|usa|eu|europe|uk|canada)\b", text):
         return None
+    if re.search(r"\b(?:remote\s+(?:position\s+)?restricted\s+to|only\s+(?:accept|hire)\s+(?:applicants\s+)?(?:in|from))\s+[^.!?\n]+", text):
+        return None
     remote = bool(job.get("remote")) or "remote" in text
-    worldwide = re.search(r"\b(?:worldwide|anywhere in the world|globally)\b", text)
+    worldwide = (re.search(r"\bremote\b[^.!?\n]{0,100}\b(?:worldwide|anywhere in the world|globally)\b|"
+                           r"\b(?:worldwide|anywhere in the world|globally)\b[^.!?\n]{0,100}\bremote\b", text)
+                 or re.search(r"\bapplicants worldwide\b", text))
     if remote and worldwide:
         return "remote_iran"
+    if re.search(r"\b(?:cannot|can't|do not|does not|unable to|not able to)\s+(?:offer|provide|support|sponsor)[^.!?\n]{0,100}\b(?:visa|relocation)\b", text):
+        return None
     if re.search(r"\b(?:no|without)\s+(?:visa\s+)?sponsorship\b|\bvisa sponsorship\s+(?:is\s+)?(?:unavailable|not\s+(?:available|offered|provided))\b|\bdo\s+not\s+sponsor\b", text):
         return None
     if re.search(r"\bno\s+relocation\s+(?:assistance|support|package)\b|\brelocation\s+(?:assistance|support|package)\s+(?:is\s+)?(?:unavailable|not\s+(?:available|offered|provided))\b", text):
         return None
-    visa = re.search(r"\b(?:visa sponsorship|sponsor(?:ing|ship)?\s+(?:work\s+)?visas?|work permit sponsorship)\b", text)
-    relocation = re.search(r"\brelocation\s+(?:assistance|support|package|benefits?)\b", text)
+    visa = (re.search(r"\b(?:we|employer|company)\s+(?:offer|provide|support)[^.!?\n]{0,100}\bvisa sponsorship\b", text)
+            or re.search(r"\bvisa sponsorship\s+(?:is\s+)?(?:available|offered|provided|included)\b", text))
+    relocation = (re.search(r"\b(?:we|employer|company)\s+(?:offer|provide|support)[^.!?\n]{0,100}\brelocation\s+(?:assistance|support|package|benefits?)\b", text)
+                  or re.search(r"\brelocation\s+(?:assistance|support|package|benefits?)\s+(?:is|are)?\s*(?:available|offered|provided|included)\b", text))
     return "relocation" if visa and relocation else None

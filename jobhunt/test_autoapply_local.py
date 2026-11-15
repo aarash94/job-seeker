@@ -30,8 +30,11 @@ with TemporaryDirectory() as temp:
         page = browser.new_page()
         result = process_one(job, applicant, cv, page, lambda system, user: assessment, dry_run=True)
         assert result["state"] == "ready"
-        result = process_one(job, applicant, cv, page, lambda system, user: assessment, dry_run=False)
+        result = process_one(job, applicant, cv, page, lambda system, user: assessment, dry_run=False,
+                             reserve=lambda url: True)
         assert result["state"] == "applied", result
+        result = process_one(job, applicant, cv, page, lambda system, user: assessment, dry_run=False)
+        assert result["state"] == "needs_review" and "identity" in result["reason"]
         result = process_one({**job, "source": "linkedin", "url": "https://linkedin.com/jobs/view/1"},
                              applicant, cv, page, lambda system, user: assessment, dry_run=False)
         assert result["state"] == "needs_review" and "unresolved" in result["reason"]

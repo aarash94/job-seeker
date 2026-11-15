@@ -33,9 +33,8 @@ for bad in (
 print("ok AI fit")
 
 answer = draft_answer("Describe your Django experience", job_text, cv_text,
-                      lambda system, user: {"answer": "I built Django APIs with PostgreSQL for production Odoo systems.",
-                                            "cv_quotes": ["Built Django APIs with PostgreSQL for production Odoo systems"]})
-assert "Django APIs" in answer
+                      lambda system, user: {"cv_quotes": ["Built Django APIs with PostgreSQL for production Odoo systems."]})
+assert answer == "Built Django APIs with PostgreSQL for production Odoo systems."
 for bad in ({"answer": "I built production Go services.", "cv_quotes": ["Built Django APIs"]},
             {"answer": "I have 10 years of experience.", "cv_quotes": ["Built Django APIs"]},
             {"answer": "I built Django APIs.", "cv_quotes": ["invented CV evidence"]}):
@@ -45,4 +44,27 @@ for bad in ({"answer": "I built production Go services.", "cv_quotes": ["Built D
         pass
     else:
         raise AssertionError(f"accepted unsupported answer: {bad}")
+cv_years = "I build Python services. I have 3 years of experience."
+try:
+    draft_answer("Describe your Python experience", "Python engineer", cv_years,
+                 lambda system, user: {"answer": "I build Python services. I have 10 years of experience and a PhD from MIT.",
+                                       "cv_quotes": ["I build Python services."]})
+except ValueError:
+    pass
+else:
+    raise AssertionError("accepted an answer that invented years and a degree")
+try:
+    assess(job_text, cv_text, lambda system, user: {**good, "short_answers": {"Why us?": "I led a team."}})
+except ValueError:
+    pass
+else:
+    raise AssertionError("accepted unsolicited assessment-stage prose")
+try:
+    assess("Python engineer. 5+ years of production Python experience required.",
+           "I have 3 years of production Python experience. Built Django APIs.",
+           lambda system, user: {**good, "must_have_evidence": [{"requirement": "Python", "cv_quote": "production Python"}]})
+except ValueError:
+    pass
+else:
+    raise AssertionError("accepted a five-year must-have against a three-year CV")
 print("ok grounded answers")

@@ -13,13 +13,6 @@ SYSTEM = ("Return one JSON object only. Judge essential job requirements against
           "[{\"requirement\": string, \"cv_quote\": string}], "
           "\"missing_requirements\": [string], \"short_answers\": {}, \"reason\": string}. "
           "Set eligible=false if a must-have is missing or unclear. Leave short_answers empty at this stage.")
-SENSITIVE_SKILLS = ("go", "golang", "kubernetes", "pytorch", "tensorflow", "machine learning", "mlops", "aws", "azure")
-
-
-def _word_in(text: str, term: str) -> bool:
-    return re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text, re.I) is not None
-
-
 def _validate(result, job_text: str, cv_facts: str) -> dict:
     if not isinstance(result, dict) or not isinstance(result.get("eligible"), bool):
         raise ValueError("invalid AI fit response")
@@ -40,14 +33,12 @@ def _validate(result, job_text: str, cv_facts: str) -> dict:
             raise ValueError("AI CV evidence is absent from resume")
     if result["eligible"] and (missing or not evidence):
         raise ValueError("AI marked unsupported requirements eligible")
-    for question, answer in answers.items():
-        if not isinstance(question, str) or not isinstance(answer, str):
-            raise ValueError("invalid AI answer")
-        for skill in SENSITIVE_SKILLS:
-            if _word_in(answer, skill) and not _word_in(cv_facts, skill):
-                raise ValueError("AI answer claims a skill absent from CV")
-        if re.search(r"\b\d+\s*(?:\+\s*)?years?\b", answer, re.I) and not re.search(r"\b\d+\s*(?:\+\s*)?years?\b", cv_facts, re.I):
-            raise ValueError("AI answer claims unverified experience duration")
+    required_years = [int(value) for value in re.findall(r"\b(\d{1,2})\s*\+?\s*years?\b", job_text, re.I)]
+    cv_years = [int(value) for value in re.findall(r"\b(\d{1,2})\s*\+?\s*years?\b", cv_facts, re.I)]
+    if result["eligible"] and required_years and max(required_years) > max(cv_years or [0]):
+        raise ValueError("AI marked an unsupported experience requirement eligible")
+    if answers:
+        raise ValueError("fit response cannot supply form answers")
     return result
 
 
@@ -59,30 +50,21 @@ def assess(job_text: str, cv_facts: str, request_json) -> dict:
 
 
 def draft_answer(question: str, job_text: str, cv_facts: str, request_json) -> str:
-    system = ("Return one JSON object with keys answer (a concise natural first-person answer) and cv_quotes "
-              "(one or two exact substrings from the CV used as factual support). Include at least one quote "
-              "verbatim in the answer. Do not add facts, skills, years, seniority, or achievements absent from the CV. "
-              "If the question cannot be answered from the CV and posting, return an empty answer and quotes.")
+    if re.search(r"\b(?:why|motivation|cover letter)\b", question, re.I):
+        raise ValueError("a personalized motivation answer needs review")
+    system = ("Return one JSON object with only cv_quotes: one or two complete, exact sentences or bullets "
+              "from the CV that directly answer the question. Do not write new prose or combine fragments. "
+              "If the CV cannot answer the question, return an empty cv_quotes list.")
     response = request_json(system, "Question: " + question + "\nJob:\n" + job_text[:12000] + "\nCV:\n" + cv_facts[:12000])
-    if not isinstance(response, dict) or not isinstance(response.get("answer"), str) or not isinstance(response.get("cv_quotes"), list):
+    if not isinstance(response, dict) or set(response) != {"cv_quotes"} or not isinstance(response["cv_quotes"], list):
         raise ValueError("invalid AI answer response")
-    answer = response["answer"].strip()
     quotes = response["cv_quotes"]
-    if not answer or len(answer) > 1000 or not quotes or len(quotes) > 2:
+    if not quotes or len(quotes) > 2:
         raise ValueError("AI could not ground the answer")
     for quote in quotes:
-        if not isinstance(quote, str) or len(quote.strip()) < 8 or quote.lower() not in cv_facts.lower() or quote.lower() not in answer.lower():
+        if not isinstance(quote, str) or len(quote.strip()) < 20 or quote.lower() not in cv_facts.lower():
             raise ValueError("AI answer evidence is absent")
-    for skill in SENSITIVE_SKILLS:
-        if _word_in(answer, skill) and not _word_in(cv_facts, skill):
-            raise ValueError("AI answer claims a skill absent from CV")
-    if re.search(r"\b\d+\s*(?:\+\s*)?years?\b", answer, re.I) and not re.search(r"\b\d+\s*(?:\+\s*)?years?\b", cv_facts, re.I):
-        raise ValueError("AI answer claims unverified experience duration")
-    if re.search(r"\b(?:led|managed|supervised)\s+(?:a\s+)?team\b", answer, re.I) and not re.search(r"\b(?:led|managed|supervised)\s+(?:a\s+)?team\b", cv_facts, re.I):
-        raise ValueError("AI answer claims unverified leadership")
-    if re.search(r"[^\s@]+@[^\s@]+\.[^\s@]+", answer):
-        raise ValueError("AI answer contains contact details")
-    return answer
+    return "\n\n".join(quote.strip().lstrip("-• ") for quote in quotes)
 
 
 def deepseek_json(system: str, user: str) -> dict:
