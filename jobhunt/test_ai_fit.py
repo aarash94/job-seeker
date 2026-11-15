@@ -1,5 +1,11 @@
 """Run with python3 test_ai_fit.py; no live API calls."""
 
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import ai_fit
 from ai_fit import assess, draft_answer
 
 
@@ -68,3 +74,40 @@ except ValueError:
 else:
     raise AssertionError("accepted a five-year must-have against a three-year CV")
 print("ok grounded answers")
+
+
+class FakeResponse:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": '{"ok":true}'}}]}).encode()
+
+
+with TemporaryDirectory() as temp:
+    config = Path(temp) / "surplus.json"
+    config.write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": "https://api.surplusintelligence.ai/anthropic",
+                                          "ANTHROPIC_AUTH_TOKEN": "test-token",
+                                          "ANTHROPIC_MODEL": "deepseek-v4.1-flash-1017"}}))
+    with patch.object(ai_fit, "SURPLUS_CONFIG", config), patch.dict(ai_fit.os.environ, {}, clear=True), \
+            patch.object(ai_fit.urllib.request, "urlopen", return_value=FakeResponse()) as opener:
+        assert ai_fit.deepseek_json("Return JSON", "Hello") == {"ok": True}
+        request = opener.call_args.args[0]
+        assert request.full_url == "https://api.surplusintelligence.ai/v1/chat/completions"
+        assert request.get_header("Authorization") == "Bearer test-token"
+        assert json.loads(request.data)["model"] == "deepseek-v4.1-flash-1017"
+
+    config.write_text(json.dumps({"env": {"ANTHROPIC_BASE_URL": "https://example.com/anthropic",
+                                          "ANTHROPIC_AUTH_TOKEN": "test-token",
+                                          "ANTHROPIC_MODEL": "deepseek-v4.1-flash-1017"}}))
+    with patch.object(ai_fit, "SURPLUS_CONFIG", config), patch.dict(ai_fit.os.environ, {}, clear=True):
+        try:
+            ai_fit.provider_settings()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted an untrusted API destination")
+print("ok Surplus configuration")

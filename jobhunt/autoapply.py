@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 import jobs
-from ai_fit import assess, deepseek_json, draft_answer
+from ai_fit import SURPLUS_CONFIG, assess, deepseek_json, draft_answer, provider_settings
 from applicant import cv_facts, load_applicant
 from applications import drain_queue, requeue_review, reserve_resolved, recover_interrupted, recover_discovery, prune_queue
 from eligibility import hard_exclusion, location_path
@@ -214,13 +214,17 @@ def main(argv=None):
         return 0
     applicant = load_applicant(args.profile)
     facts = cv_facts(Path(applicant["cv_path"]))
-    if not os.environ.get("DEEPSEEK_API_KEY") and sys.stdin.isatty():
+    if not SURPLUS_CONFIG.exists() and not os.environ.get("DEEPSEEK_API_KEY") and sys.stdin.isatty():
         key = getpass.getpass("DeepSeek API key (hidden): ").strip()
         if key:
             os.environ["DEEPSEEK_API_KEY"] = key
-    if args.submit and not os.environ.get("DEEPSEEK_API_KEY"):
+    try:
+        endpoint, _, model = provider_settings()
+    except ValueError as exc:
         conn.close()
-        raise SystemExit("DEEPSEEK_API_KEY is required before submitting; the queue was not consumed")
+        run_lock.close()
+        raise SystemExit(str(exc)) from None
+    print(f"AI provider: {'Surplus' if 'surplusintelligence.ai' in endpoint else 'DeepSeek'} · model {model}", flush=True)
     from playwright.sync_api import sync_playwright
     results = []
     with sync_playwright() as playwright:

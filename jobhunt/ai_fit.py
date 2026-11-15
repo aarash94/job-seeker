@@ -3,7 +3,13 @@
 import json
 import os
 import re
+import urllib.error
+import urllib.parse
 import urllib.request
+from pathlib import Path
+
+
+SURPLUS_CONFIG = Path.home() / ".claude" / "surplus.json"
 
 
 SYSTEM = ("Return one JSON object only. Judge essential job requirements against the supplied CV. "
@@ -67,14 +73,33 @@ def draft_answer(question: str, job_text: str, cv_facts: str, request_json) -> s
     return "\n\n".join(quote.strip().lstrip("-• ") for quote in quotes)
 
 
-def deepseek_json(system: str, user: str) -> dict:
+def provider_settings():
+    """Use the private Surplus credential with its OpenAI-compatible endpoint."""
+    if SURPLUS_CONFIG.exists():
+        try:
+            env = json.loads(SURPLUS_CONFIG.read_text(encoding="utf-8"))["env"]
+            base = urllib.parse.urlsplit(env["ANTHROPIC_BASE_URL"])
+            key = env.get("ANTHROPIC_AUTH_TOKEN") or env.get("ANTHROPIC_API_KEY")
+            model = env["ANTHROPIC_MODEL"]
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Surplus config is invalid") from exc
+        if (base.scheme != "https" or base.netloc != "api.surplusintelligence.ai"
+                or base.path.rstrip("/") not in {"/anthropic", "/v1"} or base.query or base.fragment
+                or not isinstance(key, str) or not key.strip() or not isinstance(model, str) or not model.strip()):
+            raise ValueError("Surplus config has an invalid endpoint, token, or model")
+        return "https://api.surplusintelligence.ai/v1/chat/completions", key.strip(), model.strip()
     key = os.environ.get("DEEPSEEK_API_KEY")
-    if not key:
-        raise ValueError("DEEPSEEK_API_KEY is not configured")
-    body = json.dumps({"model": os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
+    if key:
+        return "https://api.deepseek.com/chat/completions", key, os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
+    raise ValueError("Surplus config or DEEPSEEK_API_KEY is required")
+
+
+def deepseek_json(system: str, user: str) -> dict:
+    endpoint, key, model = provider_settings()
+    body = json.dumps({"model": model,
                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                        "response_format": {"type": "json_object"}, "max_tokens": 1400}).encode()
-    request = urllib.request.Request("https://api.deepseek.com/chat/completions", body,
+    request = urllib.request.Request(endpoint, body,
                                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=75) as response:
@@ -86,5 +111,7 @@ def deepseek_json(system: str, user: str) -> dict:
         if not content or not content.strip():
             raise ValueError("AI returned an empty response")
         return json.loads(content)
+    except urllib.error.HTTPError as exc:
+        raise ValueError(f"AI provider returned HTTP {exc.code}") from None
     except (KeyError, IndexError, json.JSONDecodeError, OSError) as exc:
-        raise ValueError("DeepSeek request or response failed") from exc
+        raise ValueError("AI provider request or response failed") from exc
