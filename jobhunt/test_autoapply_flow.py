@@ -67,4 +67,12 @@ with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
     assert conn.execute("select state from applications").fetchone()[0] == "uncertain"
     assert "uncertain" in (Path(temp) / "applications.md").read_text()
     conn.close()
+
+with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
+    with patch.object(jobs, "SOURCES", [lambda: [posting]]), patch.object(jobs, "telegram") as digest:
+        jobs.run(queue_applications=True, send_digest=False)
+    assert not digest.called
+    conn = jobs.db()
+    assert conn.execute("select count(*) from applications").fetchone()[0] == 1
+    conn.close()
 print("ok autoapply flow")

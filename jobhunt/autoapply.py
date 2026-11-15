@@ -172,7 +172,7 @@ def main(argv=None):
         run_lock.close()
         return 0
     if not args.queued:
-        jobs.run(queue_applications=True)
+        jobs.run(queue_applications=True, send_digest=False)
     conn = jobs.db()
     interrupted = conn.execute("select a.id, j.company, j.title, j.url from applications a join jobs j on j.id=a.job_id "
                                "where a.state='checking'").fetchall()

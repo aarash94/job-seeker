@@ -733,7 +733,7 @@ def rescore(c):
     print(len(rows), "stored jobs re-scored with the current weights")
 
 
-def run(queue_applications=False):
+def run(queue_applications=False, send_digest=True):
     global TODAY
     TODAY, c, counts = dt.datetime.now(_tz()).date().isoformat(), db(), {}   # per run, not per process start
     LOG.clear()
@@ -745,7 +745,8 @@ def run(queue_applications=False):
         from applications import enqueue_new
         enqueue_new(c, TODAY, inserted_ids)
     rows, fresh = write_inbox(c, counts)
-    telegram(fresh)
+    if send_digest:
+        telegram(fresh)
     print(f"{TODAY}: {sum(t for t, _ in counts.values())} fetched, {sum(nw for _, nw in counts.values())} new, {len(rows)} in inbox -> {HERE / 'inbox.md'}")
     c.close()
 

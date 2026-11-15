@@ -76,7 +76,7 @@ On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
 
 ## Local application run
 
-The Windows scheduled task still handles discovery only. Start applications manually on your Mac while checking the first real submissions. The same command can move to Linux later. A manual run discovers new postings, then works through its entire queue with one browser worker. There is **no daily application limit**. New postings wait until the next time you start the command; this phase is not unattended.
+The Windows scheduled task still handles discovery only. Start applications manually on your Mac while checking the first real submissions. The same command can move to Linux later. A manual run discovers new postings without sending a duplicate job digest, then works through its entire queue with one browser worker. There is **no daily application limit**. New postings wait until the next time you start the command; this phase is not unattended.
 
 1. Create a local environment and install the application dependencies: `python3 -m venv .venv` then `.venv/bin/python -m pip install -r requirements-autoapply.txt`. On this Mac the installed Chrome browser is used. On Linux, install Playwright Chromium and set `AUTOAPPLY_BROWSER_CHANNEL=chromium`.
 2. Copy `profile.example.json` to `profile.json`. Fill in your contact information and the absolute path to your **current original PDF resume**. The profile, browser state, previews and status report are ignored by Git. The profile must accurately say `work_authorized_abroad: false` and `needs_sponsorship: true`.
