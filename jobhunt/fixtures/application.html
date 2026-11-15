@@ -1,0 +1,24 @@
+<!doctype html><html><body>
+<h1>Python Backend Engineer</h1>
+<p>We offer visa sponsorship and relocation assistance for this role.</p>
+<p>Must have Django and PostgreSQL experience.</p>
+<form id="application">
+  <label>Full name <input name="full_name" required></label>
+  <label>Email <input name="email" type="email" required></label>
+  <label>Phone <input name="phone" type="tel" required></label>
+  <label>Resume <input name="resume" type="file" required></label>
+  <label>Are you legally authorized to work in Germany?
+    <select name="authorized" required><option value="">Choose</option><option>Yes</option><option>No</option></select>
+  </label>
+  <label>Will you require visa sponsorship?
+    <select name="sponsorship" required><option value="">Choose</option><option>Yes</option><option>No</option></select>
+  </label>
+  <button type="submit">Submit application</button>
+</form>
+<script>
+document.getElementById('application').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target;
+  document.body.innerHTML = '<h1>Application submitted</h1><p>' + form.elements.resume.files[0].name + '</p>';
+});
+</script></body></html>

@@ -2,7 +2,7 @@
 
 Daily job discovery for a Python / Odoo back-end engineer looking at Iran, the Gulf, Europe, Canada, Australia,
 New Zealand and remote work worldwide. At the scheduled times it pulls about twenty sources, scores each posting against a keyword profile,
-writes a Markdown inbox and sends the new matches to a Telegram chat. Nothing is applied to automatically.
+writes a Markdown inbox and sends the new matches to a Telegram chat. A separate local command can preview or submit eligible employer-form applications when you start it manually.
 
 What it looks for: Python back-end roles (Django, FastAPI, Flask), Odoo development, AI and machine-learning engineering
 including internships, quant and fintech roles in Python or Go, and Go internships. Search terms live in `config.json`,
@@ -10,12 +10,12 @@ scoring weights at the top of `jobs.py`.
 
 The Netherlands, Canada, Belgium, Australia, New Zealand, Finland, Sweden, Norway and Denmark each have their own
 flagged group in Telegram and their own section in the Markdown inbox. Each country searches the full role profile
-plus data engineering, data science, analytics engineering, quantitative research, research engineering and MLOps.
+plus data engineering, data science, quantitative research, research engineering and MLOps.
 Relevant titles qualify even when the source omits a description; Python and Go mentions rank higher. Country names,
 common cities and country codes identify the groups; remote jobs restricted to a country stay in that country's group.
 The same employer/title can appear in different country groups, while duplicate listings within a group are suppressed.
 
-Python 3.9+ standard library only, plus the `curl` that ships with macOS, Linux and Windows 10+. Nothing to install.
+Discovery uses Python 3.9+ standard library and the `curl` that ships with macOS, Linux and Windows 10+. Local applications also need `pypdf` and Playwright (see below).
 
 ## Sources
 
@@ -62,6 +62,9 @@ On a Windows VPS, register `serve.cmd` once so it starts in the background at ev
     schtasks /Create /F /SC ONSTART /TN JobSeekerBot /TR "C:\path\to\job-seeker\jobhunt\serve.cmd" /RU yourwindowsuser /RP yourpassword
     schtasks /Run /TN JobSeekerBot
 
+In Task Scheduler, open **JobSeekerBot → Properties → Settings** and uncheck **Stop the task if it runs longer than: 3 days**. Windows applies that 72-hour limit by default; otherwise this long-running bot stops after three days and the `ONSTART` trigger will not start it again until the next boot. In PowerShell, check the current limit with
+`(Get-ScheduledTask -TaskName 'JobSeekerBot').Settings.ExecutionTimeLimit`. A zero limit means it can run indefinitely.
+
 Log: `logs\serve.log`. Stop it with `schtasks /End /TN JobSeekerBot`; after a `git pull`, stop and start it again so the
 new code loads.
 
@@ -70,6 +73,21 @@ once from `jobhunt` before restarting it. This moves stored jobs into the countr
 while keeping their delivery history. The next scheduled run rebuilds the inbox and sends new matches as usual.
 
 On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
+
+## Local application run
+
+The Windows scheduled task still handles discovery only. Start applications manually on your Mac while checking the first real submissions. The same command can move to Linux later. A manual run discovers new postings, then works through its entire queue with one browser worker. There is **no daily application limit**. New postings wait until the next time you start the command; this phase is not unattended.
+
+1. Create a local environment and install the application dependencies: `python3 -m venv .venv` then `.venv/bin/python -m pip install -r requirements-autoapply.txt`. On this Mac the installed Chrome browser is used. On Linux, install Playwright Chromium and set `AUTOAPPLY_BROWSER_CHANNEL=chromium`.
+2. Copy `profile.example.json` to `profile.json`. Fill in your contact information and the absolute path to your **current original PDF resume**. The profile, browser state, previews and status report are ignored by Git. The profile must accurately say `work_authorized_abroad: false` and `needs_sponsorship: true`.
+3. Run `.venv/bin/python autoapply.py` for discovery plus a dry run. It never clicks Submit. If needed, it prompts for your DeepSeek API key without showing it on screen; you can also set `DEEPSEEK_API_KEY` in your environment. Review `application-preview.json`.
+4. After confirming the target employer form, run `.venv/bin/python autoapply.py --submit` to discover new jobs and process the queue, or add `--queued` to process only the existing queue. Confirm outcomes in `applications.md` and Telegram. An `applied` result means a confirmation was visible; an `uncertain` result must be checked manually before any retry.
+
+The bot excludes Iran jobs, Research Scientist, Analytics Engineer, DevOps, Lead and Staff titles, and roles requiring more than five years. It considers all other searched fields, then requires evidence of CV fit. On-site or hybrid jobs need explicit visa sponsorship **and** relocation support; worldwide remote jobs must accept applicants based in Iran. Required questions without a verified answer stop before submission. Generated answers use exact resume evidence and are intended to read naturally, but no AI detector result can be guaranteed.
+
+LinkedIn Easy Apply remains yours to submit manually. The public LinkedIn search feed does not reliably identify the Apply button, so LinkedIn-only postings without a verified employer destination appear as `needs_review` with an unresolved button type. Independently found employer application pages can be processed directly. An employer form that needs registration, login or CAPTCHA also appears in `needs_review`, with its link and application ID in `applications.md`. For manual account setup, run `.venv/bin/python autoapply.py --login 'EMPLOYER_URL'`, finish in the opened browser, then run `.venv/bin/python autoapply.py --queued --resume APPLICATION_ID --submit`. The saved browser session stays in the ignored `browser-state/` directory.
+
+The DeepSeek fit check receives job text and resume facts with contact lines removed. The API key is not stored in Git. Unsupported forms and uncertain submissions are never marked applied. The first live employer form and its confirmation should be checked before moving this workflow to unattended Linux execution.
 
 ## Commands
 
@@ -80,6 +98,8 @@ On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
     python jobs.py chatid       Telegram chat ids that have messaged the bot
     python jobs.py rescore      re-score stored jobs after changing keywords or weights
     python test_jobs.py         self-check of scoring, regions, parsers and Telegram formatting
+    .venv/bin/python autoapply.py             discover and preview eligible applications locally
+    .venv/bin/python autoapply.py --submit    discover and submit supported applications locally
 
 ## Tuning (`config.json`)
 

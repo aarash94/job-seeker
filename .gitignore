@@ -5,3 +5,9 @@ inbox/
 logs/
 __pycache__/
 .DS_Store
+jobhunt/profile.json
+jobhunt/application-preview.json
+jobhunt/applications.md
+jobhunt/browser-state/
+jobhunt/.venv/
+jobhunt/.autoapply.lock

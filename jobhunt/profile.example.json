@@ -1,0 +1,12 @@
+{
+  "name": "Your name",
+  "email": "you@example.com",
+  "phone": "+10000000000",
+  "cv_path": "/absolute/path/to/current-resume.pdf",
+  "work_authorized_abroad": false,
+  "needs_sponsorship": true,
+  "links": {
+    "linkedin": "https://www.linkedin.com/in/your-profile",
+    "github": "https://github.com/your-profile"
+  }
+}

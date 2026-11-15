@@ -1,0 +1,120 @@
+"""Durable, single-worker application queue independent of Telegram delivery."""
+
+import datetime as dt
+import hashlib
+import sqlite3
+import urllib.parse
+
+from eligibility import hard_exclusion
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.execute("create table if not exists applications("
+                 "id text primary key, job_id text not null, state text not null, reason text not null default '', "
+                 "evidence text not null default '', created_at text not null, updated_at text not null)")
+    conn.execute("create index if not exists applications_state on applications(state)")
+    conn.commit()
+
+
+def _key(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or "").lower().removeprefix("www.")
+    path = parsed.path.rstrip("/").lower()
+    # Preserve job IDs in query strings; discard only known tracking parameters.
+    query = sorted((name.lower(), value) for name, value in urllib.parse.parse_qsl(parsed.query)
+                   if not name.lower().startswith("utm_") and name.lower() not in {"ref", "refid", "source", "trk"})
+    return hashlib.sha256((host + path + "?" + urllib.parse.urlencode(query)).encode()).hexdigest()[:24]
+
+
+def enqueue_new(conn: sqlite3.Connection, fetched_day: str, job_ids=None) -> int:
+    """Queue only IDs inserted by this discovery run, never historical rows."""
+    ensure_schema(conn)
+    if not job_ids:
+        return 0
+    placeholders = ",".join("?" for _ in job_ids)
+    rows = conn.execute(f"select * from jobs where fetched=? and id in ({placeholders})", (fetched_day, *job_ids)).fetchall()
+    count = 0
+    for job in rows:
+        item = dict(job)
+        if item["region"] == "Iran" or item["score"] < 5 or hard_exclusion(item):
+            continue
+        try:
+            if item["posted"] and (dt.date.fromisoformat(fetched_day) - dt.date.fromisoformat(item["posted"])).days > 7:
+                continue
+        except ValueError:
+            continue
+        if not item["url"]:
+            continue
+        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        cursor = conn.execute("insert or ignore into applications(id,job_id,state,created_at,updated_at) values(?,?,?,?,?)",
+                              (_key(item["url"]), item["id"], "queued", now, now))
+        count += cursor.rowcount
+    conn.commit()
+    return count
+
+
+def claim_next(conn: sqlite3.Connection):
+    conn.execute("begin immediate")
+    row = conn.execute("select a.*, j.source, j.title, j.company, j.location, j.url, j.posted, j.descr, "
+                       "j.score, j.region, j.remote from applications a join jobs j on j.id=a.job_id "
+                       "where a.state='queued' order by a.created_at, a.id limit 1").fetchone()
+    if row:
+        conn.execute("update applications set state='checking',updated_at=? where id=?",
+                     (dt.datetime.now(dt.timezone.utc).isoformat(), row["id"]))
+    conn.commit()
+    return conn.execute("select a.*, j.source, j.title, j.company, j.location, j.url, j.posted, j.descr, "
+                        "j.score, j.region, j.remote from applications a join jobs j on j.id=a.job_id where a.id=?",
+                        (row["id"],)).fetchone() if row else None
+
+
+def finish(conn: sqlite3.Connection, application_id: str, state: str, reason: str = "", evidence: str = "") -> None:
+    if state not in {"applied", "skipped", "needs_review", "uncertain"}:
+        raise ValueError("invalid application state")
+    cursor = conn.execute("update applications set state=?,reason=?,evidence=?,updated_at=? "
+                          "where id=? and state in ('checking','uncertain')",
+                          (state, reason[:500], evidence[:500], dt.datetime.now(dt.timezone.utc).isoformat(), application_id))
+    conn.commit()
+    if cursor.rowcount != 1:
+        raise ValueError("application cannot be finalized from its current state")
+
+
+def recover_interrupted(conn: sqlite3.Connection) -> int:
+    """A crash after Submit may have succeeded; never retry that row blindly."""
+    cursor = conn.execute("update applications set state='uncertain',reason='interrupted during application',updated_at=? "
+                          "where state='checking'", (dt.datetime.now(dt.timezone.utc).isoformat(),))
+    conn.commit()
+    return cursor.rowcount
+
+
+def requeue_review(conn: sqlite3.Connection, application_id: str) -> None:
+    """Resume only a form that was blocked before submission."""
+    cursor = conn.execute("update applications set state='queued',reason='',updated_at=? "
+                          "where id=? and state='needs_review'",
+                          (dt.datetime.now(dt.timezone.utc).isoformat(), application_id))
+    conn.commit()
+    if cursor.rowcount != 1:
+        raise ValueError("only needs-review applications may be resumed")
+
+
+def drain_queue(conn: sqlite3.Connection, process_one, notice=None) -> dict:
+    """Process each queued item once with one caller; unexpected failures stay uncertain."""
+    ensure_schema(conn)
+    recover_interrupted(conn)
+    counts = {}
+    while (row := claim_next(conn)) is not None:
+        try:
+            result = process_one(dict(row))
+            state = result["state"]
+            if state not in {"applied", "skipped", "needs_review", "uncertain"}:
+                raise ValueError("invalid worker result")
+        except Exception:
+            result = {"state": "uncertain", "reason": "application worker failed"}
+            state = "uncertain"
+        finish(conn, row["id"], state, result.get("reason", ""), result.get("evidence", ""))
+        counts[state] = counts.get(state, 0) + 1
+        if notice:
+            try:
+                notice(row, result)
+            except Exception:
+                pass
+    return counts

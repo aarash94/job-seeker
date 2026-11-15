@@ -80,7 +80,7 @@ print("ok Netherlands banner")
 
 # Data roles with no description still surface; Python/Go improve their rank.
 for title in ("Data Engineer", "Senior Data Engineer", "Data Engineering Intern", "Data Scientist",
-              "Senior Data Scientist", "Data Science Intern", "Analytics Engineer", "Research Scientist",
+              "Senior Data Scientist", "Data Science Intern",
               "Research Engineer", "MLOps Engineer", "Quant Researcher", "Quantitative Researcher"):
     dutch = jobs.job("linkedin", title, "Acme", "Amsterdam", "https://a/data")
     assert jobs.score(dutch) >= 5, (title, jobs.score(dutch))
@@ -187,7 +187,7 @@ for country, locations in countries.items():
         assert jobs.region(example) == country, (location, jobs.region(example))
         assert jobs.score(example) >= 5, (country, jobs.score(example))
     for title in ("Data Engineer", "Data Engineering Intern", "Data Scientist", "Data Science Intern",
-                  "Analytics Engineer", "Research Scientist", "Research Engineer", "MLOps Engineer", "Quant Researcher"):
+                  "Research Engineer", "MLOps Engineer", "Quant Researcher"):
         example = jobs.job("x", title, "Acme", country, "https://a/data")
         assert jobs.score(example) >= 5, (country, title, jobs.score(example))
         assert jobs.score(dict(example, descr="Python and Go")) > jobs.score(example)

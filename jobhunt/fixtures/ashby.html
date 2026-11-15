@@ -1,0 +1,17 @@
+<!doctype html><html><body>
+<h1>Backend Engineer</h1><p>We offer visa sponsorship and relocation assistance.</p>
+<button id="apply" type="button" hidden>Apply for this Job</button>
+<a role="link">Apply for this Job</a>
+<script>
+setTimeout(() => apply.hidden = false, 500);
+apply.addEventListener('click', () => {
+  document.body.innerHTML = '<h1>Application</h1>' +
+    '<label>Name <input required></label>' +
+    '<label>Email <input type="email" required></label>' +
+    '<label>Resume <input type="file" required></label>' +
+    '<button id="submit">Submit Application</button>';
+  document.getElementById('submit').addEventListener('click', () => {
+    document.body.innerHTML = '<h1>Thank you for applying</h1>';
+  });
+});
+</script></body></html>

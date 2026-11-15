@@ -14,6 +14,7 @@ the Telegram token and is merged over it. An empty key just skips that source.
 import datetime as dt, email.utils, hashlib, html, json, re, sqlite3, subprocess, sys, time, urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from eligibility import hard_exclusion
 
 HERE = Path(__file__).resolve().parent
 
@@ -122,7 +123,6 @@ SKILLS = {  # title hits count double, description hits once
     "پایتون": 4, "جنگو": 3, "بک‌اند": 2, "بک اند": 2, "بکند": 2, "هوش مصنوعی": 3, "یادگیری ماشین": 3}
 TITLE_ONLY = {"go": 3, "ai": 2, "ml": 2, "intern": 1, "internship": 1}   # too ambiguous inside descriptions
 COUNTRY_SKILLS = {"data engineer": 3, "data engineering": 3, "data scientist": 3, "data science": 3,
-                  "analytics engineer": 3, "analytics engineering": 3, "research scientist": 3,
                   "research engineer": 3, "mlops": 3}
 BONUS = {"relocation": 4, "relocate": 4, "visa": 4, "sponsorship": 3, "work permit": 3, "blue card": 3, "remote": 2,
          "worldwide": 1, "anywhere": 1}
@@ -150,6 +150,8 @@ def has(word, text):
 def score(j):
     t, d = j["title"].lower(), (j["descr"] or "").lower()
     full = t + " " + d
+    if hard_exclusion(dict(j, source="", location="")):
+        return -99
     if not re.search(ROLE, t):
         return -99                       # title does not look like a software / AI / quant job
     reg = region(j)
@@ -279,7 +281,7 @@ def remoteok():
 
 def remotive():   # the search parameter is ignored by the API, the category filter works
     out = []
-    for cat in ("software-dev", "data", "devops"):
+    for cat in ("software-dev", "data"):
         try:
             d = fetch_json(f"https://remotive.com/api/remote-jobs?category={cat}&limit=100")
         except Exception as e:
@@ -597,6 +599,8 @@ def db():
     c.execute("create table if not exists jobs(id text primary key, fp text, source text, title text, company text, location text, "
               "url text, posted text, score int, region text, descr text, fetched text, shown text, remote int)")
     c.execute("create index if not exists fp on jobs(fp)")
+    from applications import ensure_schema
+    ensure_schema(c)
     return c
 
 
@@ -605,16 +609,32 @@ def fingerprint(j):
     return norm(j["company"])[:30] + "|" + norm(j["title"])[:60]
 
 
-def store(c, jobs):
+DIRECT_SOURCES = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "bamboohr", "personio"}
+
+
+def store(c, jobs, inserted_ids=None):
     new, cutoff = 0, (dt.date.today() - dt.timedelta(days=CFG.get("max_age_days", 90))).isoformat()
     for j in jobs:
         if not j["url"] or not j["title"] or (j["posted"] and j["posted"] < cutoff):
             continue
         jid, fp = hashlib.sha1(j["url"].encode()).hexdigest()[:16], fingerprint(j)
-        if c.execute("select 1 from jobs where id=? or (fp=? and region=? and company!='')", (jid, fp, region(j))).fetchone():
+        if c.execute("select 1 from jobs where id=?", (jid,)).fetchone():
             continue
+        old = c.execute("select * from jobs where fp=? and region=? and company!='' limit 1", (fp, region(j))).fetchone()
+        if old:
+            if j["source"] in DIRECT_SOURCES and old["source"] not in DIRECT_SOURCES:
+                c.execute("update jobs set source=?,url=?,posted=?,descr=?,score=?,remote=? where id=?",
+                          (j["source"], j["url"], j["posted"], j["descr"][:1500], score(j), int(j["remote"]), old["id"]))
+                if inserted_ids is not None and old["fetched"] == TODAY and old["id"] not in inserted_ids:
+                    inserted_ids.append(old["id"])
+                continue
+            if j["source"] not in DIRECT_SOURCES or old["source"] not in DIRECT_SOURCES:
+                continue
+            # Two distinct employer requisition URLs may share a title and location.
         c.execute("insert into jobs values(?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)",
                   (jid, fp, j["source"], j["title"], j["company"], j["location"], j["url"], j["posted"], score(j), region(j), j["descr"][:1500], TODAY, int(j["remote"])))
+        if inserted_ids is not None:
+            inserted_ids.append(jid)
         new += 1
     c.commit()
     return new
@@ -715,16 +735,21 @@ def rescore(c):
     print(len(rows), "stored jobs re-scored with the current weights")
 
 
-def run():
+def run(queue_applications=False):
     global TODAY
     TODAY, c, counts = dt.datetime.now(_tz()).date().isoformat(), db(), {}   # per run, not per process start
     LOG.clear()
+    inserted_ids = []
     for source in SOURCES:
         found = _safe(source)
-        counts[source.__name__] = (len(found), store(c, found))
+        counts[source.__name__] = (len(found), store(c, found, inserted_ids if queue_applications else None))
+    if queue_applications:
+        from applications import enqueue_new
+        enqueue_new(c, TODAY, inserted_ids)
     rows, fresh = write_inbox(c, counts)
     telegram(fresh)
     print(f"{TODAY}: {sum(t for t, _ in counts.values())} fetched, {sum(nw for _, nw in counts.values())} new, {len(rows)} in inbox -> {HERE / 'inbox.md'}")
+    c.close()
 
 
 def next_run(now, times):
