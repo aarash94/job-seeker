@@ -153,9 +153,15 @@ def report_progress(kind, index, total, row, result):
     print(f"{kind} {index}/{total}: {row['company']} — {row['title']} → {result['state']}", flush=True)
 
 
+def discovery_needed(queued_count, *, queued, discover):
+    return discover or (not queued and queued_count == 0)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Discover and process eligible jobs locally; dry run by default")
-    parser.add_argument("--queued", action="store_true", help="process only previously queued jobs; skip discovery")
+    discovery = parser.add_mutually_exclusive_group()
+    discovery.add_argument("--queued", action="store_true", help="process only previously queued jobs; skip discovery")
+    discovery.add_argument("--discover", action="store_true", help="fetch fresh postings even when jobs are already queued")
     parser.add_argument("--submit", action="store_true", help="actually click Submit on supported employer forms")
     parser.add_argument("--resume", metavar="ID", help="requeue one needs-review application after manual action")
     parser.add_argument("--login", metavar="URL", help="open an employer site for manual registration or login, saving browser cookies")
@@ -175,10 +181,15 @@ def main(argv=None):
             context.close()
         run_lock.close()
         return 0
-    if not args.queued:
+    saved = jobs.db()
+    recover_discovery(saved, jobs.TODAY)
+    prune_queue(saved, jobs.TODAY)
+    queued_count = saved.execute("select count(*) from applications where state='queued'").fetchone()[0]
+    saved.close()
+    if discovery_needed(queued_count, queued=args.queued, discover=args.discover):
         jobs.run(queue_applications=True, send_digest=False)
     else:
-        print("Using existing application queue; skipping discovery.", flush=True)
+        print(f"Using {queued_count} queued jobs; skipping discovery. Use --discover to fetch again.", flush=True)
     conn = jobs.db()
     recovered = recover_discovery(conn, jobs.TODAY)
     if recovered:

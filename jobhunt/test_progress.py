@@ -18,6 +18,12 @@ blocked_cfg = {**cfg, "linkedin": {"keywords": ["python"], "locations": [str(i) 
 with patch.object(jobs, "CFG", blocked_cfg), patch.object(jobs, "fetch", side_effect=RuntimeError("http 429")) as requests, patch.object(jobs.time, "sleep"):
     assert jobs.linkedin() == []
 assert requests.call_count == 5, requests.call_count
+ats_cfg = {**jobs.CFG, "companies": {"greenhouse": {"example": "Example"}}}
+ats_output = StringIO()
+with patch.object(jobs, "CFG", ats_cfg), patch.object(jobs, "fetch_json", return_value={"jobs": []}) as ats_fetch, redirect_stdout(ats_output):
+    assert jobs.ats() == []
+assert "ats: 1/1 Example: fetching" in ats_output.getvalue(), ats_output.getvalue()
+assert ats_fetch.call_args.kwargs == {"retries": 0, "timeout": 20}, ats_fetch.call_args
 out = StringIO()
 with redirect_stdout(out):
     report_progress("preview", 2, 7, {"company": "Acme", "title": "Python Engineer"}, {"state": "needs_review"})

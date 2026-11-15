@@ -75,12 +75,12 @@ On macOS or Linux: `nohup python3 jobs.py serve >> logs/serve.log 2>&1 &`
 
 ## Local application run
 
-The Windows scheduled task still handles discovery only. Start applications manually on your Mac while checking the first real submissions. The same command can move to Linux later. A manual run discovers new postings without sending a duplicate job digest, then works through its entire queue with one browser worker. There is **no daily application limit**. New postings wait until the next time you start the command; this phase is not unattended.
+The Windows scheduled task still handles discovery only. Start applications manually on your Mac while checking the first real submissions. The same command can move to Linux later. A manual run uses the existing queue first, discovering new postings only when that queue is empty or you pass `--discover`. It works through its queue with one browser worker. There is **no daily application limit**. New postings wait until the next time you start the command; this phase is not unattended.
 
 1. Create a local environment and install the application dependencies: `python3 -m venv .venv` then `.venv/bin/python -m pip install -r requirements-autoapply.txt`. On this Mac the installed Chrome browser is used. On Linux, install Playwright Chromium and set `AUTOAPPLY_BROWSER_CHANNEL=chromium`.
 2. Copy `profile.example.json` to `profile.json`. Fill in your contact information and the absolute path to your **current original PDF resume**. The profile, browser state, previews and status report are ignored by Git. The profile must accurately say `work_authorized_abroad: false` and `needs_sponsorship: true`.
-3. Run `.venv/bin/python autoapply.py` for discovery plus a dry run. It never clicks Submit. If a prior discovery was interrupted on the same day, use `.venv/bin/python autoapply.py --queued` to recover its eligible saved jobs without fetching again. If needed, the command prompts for your DeepSeek API key without showing it on screen; you can also set `DEEPSEEK_API_KEY` in your environment. Review `application-preview.json`. Source and per-job progress prints as it works.
-4. After confirming the target employer form, run `.venv/bin/python autoapply.py --submit` to discover new jobs and process the queue, or add `--queued` to process only the existing queue. Confirm outcomes in `applications.md` and Telegram. An `applied` result means a confirmation was visible; an `uncertain` result must be checked manually before any retry.
+3. Run `.venv/bin/python autoapply.py` for a dry run of the saved queue. It never clicks Submit. Use `--discover` when you want a fresh crawl; `--queued` guarantees no crawl even if the queue is empty. If needed, the command prompts for your DeepSeek API key without showing it on screen; you can also set `DEEPSEEK_API_KEY` in your environment. Review `application-preview.json`. Source, ATS board and per-job progress prints as it works.
+4. After confirming the target employer form, run `.venv/bin/python autoapply.py --submit` to process the queue. Add `--discover` to search again first. Confirm outcomes in `applications.md` and Telegram. An `applied` result means a confirmation was visible; an `uncertain` result must be checked manually before any retry.
 
 The bot excludes positions outside the requested destinations, Iran based jobs and boards, Research Scientist, Analytics Engineer, DevOps, Lead, Staff, manager, sales, support and QA titles, and roles requiring more than five years. The discovery score threshold is 8; this is a preliminary relevance filter, not proof of CV fit. On-site or hybrid jobs need explicit visa sponsorship **and** relocation support; worldwide remote jobs must accept applicants based in Iran. Required questions without a verified answer stop before submission. For experience questions, DeepSeek selects exact passages from the original CV; motivation, cover-letter, salary and other personal questions require your answer. The resume language is kept intact, but no AI detector result can be guaranteed.
 
@@ -97,8 +97,9 @@ The DeepSeek fit check receives job text and resume facts with contact lines rem
     python jobs.py chatid       Telegram chat ids that have messaged the bot
     python jobs.py rescore      re-score stored jobs after changing keywords or weights
     python test_jobs.py         self-check of scoring, regions, parsers and Telegram formatting
-    .venv/bin/python autoapply.py             discover and preview eligible applications locally
-    .venv/bin/python autoapply.py --submit    discover and submit supported applications locally
+    .venv/bin/python autoapply.py             preview saved applications, discovering only if queue is empty
+    .venv/bin/python autoapply.py --discover  fetch fresh jobs before previewing
+    .venv/bin/python autoapply.py --submit    submit queued supported applications locally
 
 ## Tuning (`config.json`)
 

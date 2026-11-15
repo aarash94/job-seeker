@@ -8,7 +8,13 @@ from io import StringIO
 
 import jobs
 from applications import drain_queue, reserve_resolved, recover_discovery
-from autoapply import main as local_main, _write_report
+from autoapply import main as local_main, _write_report, discovery_needed
+
+
+assert not discovery_needed(334, queued=False, discover=False)
+assert discovery_needed(0, queued=False, discover=False)
+assert discovery_needed(334, queued=False, discover=True)
+assert not discovery_needed(0, queued=True, discover=False)
 
 
 with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):

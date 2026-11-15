@@ -72,8 +72,8 @@ def fetch(url, data=None, headers=(), retries=2, timeout=45):
     raise RuntimeError(f"http {code} {url[:90]}")
 
 
-def fetch_json(url, data=None, headers=("Accept: application/json",)):
-    body = fetch(url, json.dumps(data) if data is not None else None, headers)
+def fetch_json(url, data=None, headers=("Accept: application/json",), retries=2, timeout=45):
+    body = fetch(url, json.dumps(data) if data is not None else None, headers, retries=retries, timeout=timeout)
     try:
         return json.loads(body)
     except json.JSONDecodeError:
@@ -551,32 +551,41 @@ def ats():
     feeds = []
     for tok, name in C.get("greenhouse", {}).items():
         feeds.append((name, lambda tok=tok, name=name: [job("greenhouse", j["title"], name, (j.get("location") or {}).get("name", ""), j["absolute_url"], j.get("updated_at"), j.get("content", "")[:3000])
-                                                        for j in fetch_json(f"https://boards-api.greenhouse.io/v1/boards/{tok}/jobs?content=true")["jobs"]]))
+                                                        for j in fetch_json(f"https://boards-api.greenhouse.io/v1/boards/{tok}/jobs?content=true", retries=0, timeout=20)["jobs"]]))
     for tok, name in C.get("lever", {}).items():
         feeds.append((name, lambda tok=tok, name=name: [job("lever", j["text"], name, (j.get("categories") or {}).get("location", ""), j["hostedUrl"], str(j.get("createdAt", ""))[:10], j.get("descriptionPlain", ""), j.get("workplaceType") == "remote")
-                                                        for j in fetch_json(f"https://api.lever.co/v0/postings/{tok}?mode=json")]))
+                                                        for j in fetch_json(f"https://api.lever.co/v0/postings/{tok}?mode=json", retries=0, timeout=20)]))
     for tok, name in C.get("ashby", {}).items():
         feeds.append((name, lambda tok=tok, name=name: [job("ashby", j["title"], name, j.get("location", ""), j["jobUrl"], j.get("publishedAt"), j.get("descriptionPlain", ""), j.get("isRemote"))
-                                                        for j in fetch_json(f"https://api.ashbyhq.com/posting-api/job-board/{tok}")["jobs"]]))
+                                                        for j in fetch_json(f"https://api.ashbyhq.com/posting-api/job-board/{tok}", retries=0, timeout=20)["jobs"]]))
     for tok, name in C.get("smartrecruiters", {}).items():
-        feeds.append((name, lambda tok=tok, name=name: [job("smartrecruiters", j["name"], name, ", ".join(x for x in ((j.get("location") or {}).get("city"), country_name((j.get("location") or {}).get("country"))) if x), f"https://jobs.smartrecruiters.com/{tok}/{j['id']}", j.get("releasedDate"), "", (j.get("location") or {}).get("remote"))
-                                                        for kw in CFG["keywords"] for j in fetch_json(f"https://api.smartrecruiters.com/v1/companies/{tok}/postings?q={urllib.parse.quote(kw)}&limit=100")["content"]]))
+        def smartrecruiters(tok=tok, name=name):
+            found = []
+            for kw in CFG["keywords"]:
+                print(f"ats {name}: searching {kw}", flush=True)
+                for j in fetch_json(f"https://api.smartrecruiters.com/v1/companies/{tok}/postings?q={urllib.parse.quote(kw)}&limit=100", retries=0, timeout=20)["content"]:
+                    found.append(job("smartrecruiters", j["name"], name, ", ".join(x for x in ((j.get("location") or {}).get("city"), country_name((j.get("location") or {}).get("country"))) if x), f"https://jobs.smartrecruiters.com/{tok}/{j['id']}", j.get("releasedDate"), "", (j.get("location") or {}).get("remote")))
+            return found
+        feeds.append((name, smartrecruiters))
     for tok, name in C.get("workable", {}).items():
         feeds.append((name, lambda tok=tok, name=name: [job("workable", j["title"], name, ", ".join(x for x in (j.get("city"), country_name(j.get("country"))) if x), j["url"], j.get("published_on"), j.get("description", ""), j.get("telecommuting"))
-                                                        for j in fetch_json(f"https://apply.workable.com/api/v1/widget/accounts/{tok}?details=true")["jobs"]]))
+                                                        for j in fetch_json(f"https://apply.workable.com/api/v1/widget/accounts/{tok}?details=true", retries=0, timeout=20)["jobs"]]))
     for tok, name in C.get("bamboohr", {}).items():
         feeds.append((name, lambda tok=tok, name=name: [job("bamboohr", j["jobOpeningName"], name, ", ".join(str(x) for x in ((j.get("location") or {}).get("city"), (j.get("location") or {}).get("state")) if x), f"https://{tok}.bamboohr.com/careers/{j['id']}", "", j.get("departmentLabel", ""), j.get("isRemote"))
-                                                        for j in fetch_json(f"https://{tok}.bamboohr.com/careers/list")["result"]]))
+                                                        for j in fetch_json(f"https://{tok}.bamboohr.com/careers/list", retries=0, timeout=20)["result"]]))
     for host, name in C.get("personio", {}).items():
         def personio(host=host, name=name):
-            root = ET.fromstring(fetch(f"https://{host}/xml").encode())
+            root = ET.fromstring(fetch(f"https://{host}/xml", retries=0, timeout=20).encode())
             return [job("personio", p.findtext("name"), name, ", ".join(o.text for o in p.iter("office") if o.text), f"https://{host}/job/{p.findtext('id')}",
                         p.findtext("createdAt"), " ".join(v.text or "" for v in p.iter("value"))[:3000], "remote" in (p.findtext("office") or "").lower())
                     for p in root.iter("position")]
         feeds.append((name, personio))
-    for name, fn in feeds:
+    for index, (name, fn) in enumerate(feeds, 1):
+        print(f"ats: {index}/{len(feeds)} {name}: fetching", flush=True)
         try:
-            out += fn()
+            found = fn()
+            out += found
+            print(f"ats: {index}/{len(feeds)} {name}: {len(found)} fetched", flush=True)
         except Exception as e:
             log(f"ats {name}: {e}")
     return out
