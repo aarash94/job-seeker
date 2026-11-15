@@ -39,7 +39,7 @@ print("ok3")
 rows = [dict(score=9, region="Gulf", url="https://a/b?x=1&y=2", title="Python <Dev>", company="Acme & Co", location="Dubai", source="linkedin", posted="2026-09-20"),
         dict(score=3, region="Iran", url="https://a/c", title="t", company="", location="", source="jobinja", posted="")]
 m = jobs.telegram_messages(rows)
-assert len(m) == 2 and "&lt;Dev&gt;" in m[0] and "Acme &amp; Co" in m[0] and "x=1&amp;y=2" in m[0], m
+assert len(m) == 1 and "&lt;Dev&gt;" in m[0] and "Acme &amp; Co" in m[0] and "x=1&amp;y=2" in m[0], m
 big = [dict(rows[0], url=f"https://a/{i}") for i in range(200)]
 assert len(jobs.telegram_messages(big, per_region=200)) > 1 and all(len(x) <= 4096 for x in jobs.telegram_messages(big, per_region=200))
 assert len(jobs.telegram_messages(big)) == 1 and jobs.telegram_messages(big)[0].count("<a href") == 10
@@ -67,12 +67,12 @@ print("ok7")
 for location in ("Netherlands", "Amsterdam", "Rotterdam", "Utrecht", "Eindhoven", "The Hague", "Delft",
                  "Nederland", "NL", "Remote - Netherlands", "Amsterdam, NL"):
     assert jobs.region(jobs.job("x", "Python Developer", "Acme", location, "https://a/nl")) == "Netherlands", location
-assert jobs.region(jobs.job("x", "Python Developer", "Acme", "Berlin, Germany", "https://a/de")) == "Europe"
+assert jobs.region(jobs.job("x", "Python Developer", "Acme", "Berlin, Germany", "https://a/de")) == "Germany"
 assert jobs.region(jobs.job("x", "Python Developer", "Acme", "Portland, USA", "https://a/us")) == "USA"
-assert jobs.region(jobs.job("x", "Research Engineer - NL Processing", "Acme", "Berlin, Germany", "https://a/de")) == "Europe"
+assert jobs.region(jobs.job("x", "Research Engineer - NL Processing", "Acme", "Berlin, Germany", "https://a/de")) == "Germany"
 assert jobs.region(jobs.job("x", "Data Scientist", "Acme", "St. John's, NL, Canada", "https://a/ca")) == "Canada"
 nl_rows = [dict(rows[0], region="Netherlands", title="Dutch Python Developer", location="Amsterdam"),
-           dict(rows[0], region="Europe", title="German Python Developer", location="Berlin")]
+           dict(rows[0], region="Germany", title="German Python Developer", location="Berlin")]
 nl_messages = jobs.telegram_messages(nl_rows)
 assert len(nl_messages) == 2 and "🇳🇱 <b>Netherlands</b>" in nl_messages[0], nl_messages
 assert "German Python Developer" not in nl_messages[0] and "Dutch Python Developer" not in nl_messages[1]
@@ -88,32 +88,32 @@ for title in ("Data Engineer", "Senior Data Engineer", "Data Engineering Intern"
         for technology in ("Python", "Golang", "Go"):
             assert jobs.score(dict(dutch, descr=technology)) > jobs.score(dutch), technology
         assert jobs.score(dict(dutch, descr="We go beyond conventional approaches.")) == jobs.score(dutch)
-assert jobs.score(jobs.job("x", "Data Scientist", "Acme", "Berlin", "https://a/de")) == 0
-assert jobs.score(jobs.job("x", "Data Engineer - Scala", "Acme", "Amsterdam", "https://a/scala")) < 5
+assert jobs.score(jobs.job("x", "Data Scientist", "Acme", "Berlin", "https://a/de")) >= 5
+assert jobs.score(jobs.job("x", "Data Engineer - Scala", "Acme", "Amsterdam", "https://a/scala")) < jobs.CFG["min_score"]
 assert jobs.score(jobs.job("x", "Marketing Data Science Intern", "Acme", "Amsterdam", "https://a/marketing")) < 5
 print("ok Netherlands scoring")
 
 # Added searches must reach Dutch sources without expanding other regions.
 search_cfg = {
     "netherlands": {"keywords": ["data engineer", "data scientist", "quant researcher"]},
-    "linkedin": {"keywords": ["python", "golang"], "locations": ["Netherlands", "Germany"], "pages": 1, "delay": 0},
+    "linkedin": {"keywords": ["python", "golang"], "locations": ["Netherlands", "Turkey"], "pages": 1, "delay": 0},
     "keys": {"rapidapi": "test", "jooble": "test", "adzuna_app_id": "test", "adzuna_app_key": "test"},
-    "jsearch": {"query": "python developer", "countries": ["ae", "nl"]},
-    "jooble": {"query": "python developer", "locations": ["Dubai", "Netherlands"]},
-    "adzuna": {"query": "python developer", "countries": ["de", "nl"]},
+    "jsearch": {"query": "python developer", "countries": ["tr", "nl"]},
+    "jooble": {"query": "python developer", "locations": ["Istanbul", "Netherlands"]},
+    "adzuna": {"query": "python developer", "countries": ["gb", "nl"]},
 }
 with patch.object(jobs, "CFG", search_cfg), patch.object(jobs.time, "sleep"), patch.object(jobs, "fetch", return_value=LI) as requests:
     jobs.linkedin()
     queries = [parse_qs(urlparse(call.args[0]).query) for call in requests.call_args_list]
     emitted = {(q["keywords"][0], q["location"][0], q.get("f_WT", [""])[0]) for q in queries}
     assert emitted == {("python", "Netherlands", ""), ("golang", "Netherlands", ""),
-                       ("python", "Germany", ""), ("golang", "Germany", ""),
+                       ("python", "Turkey", ""), ("golang", "Turkey", ""),
                        ("python", "Worldwide", "2"), ("golang", "Worldwide", "2"),
                        ("data engineer", "Netherlands", ""), ("data scientist", "Netherlands", ""),
                        ("quant researcher", "Netherlands", "")}, emitted
     assert all(q["f_TPR"] == ["r604800"] for q in queries)
 
-for source, elsewhere in ((jobs.jsearch, "ae"), (jobs.jooble, "Dubai"), (jobs.adzuna, "de")):
+for source, elsewhere in ((jobs.jsearch, "tr"), (jobs.jooble, "Istanbul"), (jobs.adzuna, "gb")):
     with patch.object(jobs, "CFG", search_cfg), patch.object(jobs, "fetch_json", return_value={"data": [], "jobs": [], "results": []}) as requests:
         source()
         emitted = []
@@ -164,7 +164,7 @@ with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
     assert saved["shown"] == "2026-09-20" and saved["url"] == "https://a/dutch"
     inbox_rows, fresh = jobs.write_inbox(connection, everything=True)
     inbox_text = (Path(temp) / "inbox.md").read_text(encoding="utf-8-sig")
-    assert "## Netherlands (1)" in inbox_text and "## Europe (1)" in inbox_text, inbox_text
+    assert "## Netherlands (1)" in inbox_text and "## Germany (1)" in inbox_text, inbox_text
     assert len(inbox_rows) == 2 and [row["company"] for row in fresh] == ["German Co"]
     connection.close()
 print("ok Netherlands stored jobs")
@@ -192,13 +192,13 @@ for country, locations in countries.items():
         assert jobs.score(example) >= 5, (country, title, jobs.score(example))
         assert jobs.score(dict(example, descr="Python and Go")) > jobs.score(example)
     assert jobs.score(jobs.job("x", "Marketing Data Science Intern", "Acme", country, "https://a/marketing")) < 5
-    assert jobs.score(jobs.job("x", "Data Engineer - Scala", "Acme", country, "https://a/scala")) < 5
+    assert jobs.score(jobs.job("x", "Data Engineer - Scala", "Acme", country, "https://a/scala")) < jobs.CFG["min_score"]
 
 for location, expected in (("San Francisco, CA", "USA"), ("Los Angeles, CA, US", "USA"),
                            ("Long Beach, CA", "USA"), ("Pasadena, CA", "USA"),
                            ("Vancouver, Washington, United States", "USA"), ("Waterloo, Iowa, USA", "USA"),
                            ("Melbourne, Florida, USA", "USA"), ("Perth, UK", "Europe"),
-                           ("Bergen, Germany", "Europe"),
+                           ("Bergen, Germany", "Germany"),
                            ("Portland, USA", "USA"), ("Vienna, Austria", "Europe"),
                            ("Remote - Europe", "Europe"), ("London, UK", "Europe"),
                            ("No office, worldwide", "Remote"), ("Seattle, WA, USA", "USA")):
@@ -213,7 +213,7 @@ for country, locations in countries.items():
         jobs.search_keywords(["python developer"], locations[0]))
 assert {"ca", "be", "au", "nz"} <= set(jobs.CFG["adzuna"]["countries"])
 assert not {"fi", "se", "no", "dk"} & set(jobs.CFG["adzuna"]["countries"])
-assert jobs.search_keywords(["python developer"], "Germany") == ["python developer"]
+assert {"data engineer", "data scientist", "mlops engineer"} <= set(jobs.search_keywords(["python developer"], "Germany"))
 
 expanded_cfg = dict(search_cfg, country_search={"keywords": ["data scientist"]}, keywords=["python", "odoo"])
 expanded_cfg.update(

@@ -2,22 +2,14 @@
   "keywords": [
     "python",
     "odoo",
-    "django",
-    "fastapi",
-    "flask",
     "golang",
     "machine learning",
     "ai engineer",
-    "quant",
-    "fintech"
+    "quant"
   ],
-  "keywords_fa": [
-    "پایتون",
-    "هوش مصنوعی",
-    "یادگیری ماشین"
-  ],
-  "min_score": 5,
-  "max_age_days": 90,
+  "keywords_fa": [],
+  "min_score": 8,
+  "max_age_days": 7,
   "schedule": {
     "times": [
       "08:30",
@@ -32,40 +24,37 @@
       "golang",
       "machine learning",
       "ai engineer",
-      "quant",
-      "fintech"
+      "quant"
     ],
     "locations": [
-      "United Arab Emirates",
-      "Oman",
-      "Kuwait",
-      "Qatar",
-      "Saudi Arabia",
-      "Bahrain",
-      "Turkey",
-      "Cyprus",
-      "Germany",
       "Netherlands",
       "Canada",
+      "United States",
       "Belgium",
       "Australia",
       "New Zealand",
       "Finland",
-      "Sweden",
       "Norway",
-      "Denmark"
+      "Denmark",
+      "Sweden",
+      "Germany",
+      "United Arab Emirates",
+      "Oman",
+      "Qatar",
+      "Saudi Arabia",
+      "Kuwait",
+      "Bahrain",
+      "Singapore",
+      "Malaysia"
     ],
-    "pages": 2,
-    "delay": 3
+    "pages": 1,
+    "delay": 2
   },
   "country_search": {
     "keywords": [
       "data engineer",
-      "data engineering",
       "data scientist",
-      "data science",
       "quant researcher",
-      "quantitative researcher",
       "research engineer",
       "mlops engineer"
     ]
@@ -79,56 +68,61 @@
   "jsearch": {
     "query": "python developer",
     "countries": [
-      "ae",
-      "om",
-      "kw",
-      "qa",
-      "sa",
-      "tr",
       "nl",
       "ca",
+      "us",
       "be",
       "au",
       "nz",
       "fi",
-      "se",
       "no",
-      "dk"
+      "dk",
+      "se",
+      "de",
+      "ae",
+      "om",
+      "qa",
+      "sa",
+      "kw",
+      "bh",
+      "sg",
+      "my"
     ]
   },
   "jooble": {
     "query": "python developer",
     "locations": [
-      "Dubai",
-      "Abu Dhabi",
-      "Muscat",
-      "Kuwait",
-      "Doha",
-      "Riyadh",
-      "Istanbul",
       "Netherlands",
       "Canada",
+      "United States",
       "Belgium",
       "Australia",
       "New Zealand",
       "Finland",
-      "Sweden",
       "Norway",
-      "Denmark"
+      "Denmark",
+      "Sweden",
+      "Germany",
+      "United Arab Emirates",
+      "Oman",
+      "Qatar",
+      "Saudi Arabia",
+      "Kuwait",
+      "Bahrain",
+      "Singapore",
+      "Malaysia"
     ]
   },
   "adzuna": {
     "query": "python developer",
     "countries": [
-      "gb",
       "de",
       "nl",
-      "at",
-      "pl",
       "ca",
       "be",
       "au",
-      "nz"
+      "nz",
+      "us"
     ]
   },
   "keys": {

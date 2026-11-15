@@ -10,8 +10,12 @@ EXCLUDED_TITLES = (
     r"\bsite reliability (?:engineer|engineering)\b",
     r"\bresearch\s+scientist\b",
     r"\banalytics\s+engineer(?:ing)?\b",
+    r"\b(?:manager|director|head of|sales|marketing|recruiter|support|consultant|qa|tester|testing|analyst)\b",
+    r"\bsolutions?\s+engineer\b",
+    r"\bcontent\s+specialist\b",
 )
 IRAN_LOCATION = re.compile(r"\b(?:iran|tehran|isfahan|shiraz|mashhad|tabriz|karaj)\b|ایران|تهران", re.I)
+IRAN_REMOTE_LOCATION = re.compile(r"\bremote\b.*\b(?:worldwide|anywhere(?: in the world)?)\b.*\b(?:including|includes)\s+iran\b", re.I)
 EXPERIENCE = re.compile(
     r"\b(?:at\s+least|minimum(?:\s+of)?|min\.?\s*)?\s*(\d+)\s*(?:\+|(?:to|[-–])\s*\d+)?\s*years?\b",
     re.I,
@@ -23,7 +27,7 @@ def hard_exclusion(job: dict, full_text: str = "") -> Optional[str]:
     title = job.get("title", "")
     location = job.get("location", "")
     source = job.get("source", "").split("/")[0]
-    if source in IRAN_SOURCES or IRAN_LOCATION.search(location):
+    if source in IRAN_SOURCES or (IRAN_LOCATION.search(location) and not IRAN_REMOTE_LOCATION.search(location)):
         return "Iran position"
     if any(re.search(pattern, title, re.I) for pattern in EXCLUDED_TITLES):
         return "excluded job title"
@@ -46,7 +50,8 @@ def location_path(job: dict, full_text: str) -> Optional[str]:
         return None
     location = job.get("location", "").lower()
     text = location + ". " + full_text.lower()
-    if re.search(r"\b(?:except|excluding|exclude|not available in)\s+(?:(?:residents|applicants)\s+(?:of|from)\s+)?iran\b", text):
+    if re.search(r"\b(?:except|excluding|exclude|not including|not available in)\s+(?:(?:residents|applicants)\s+(?:of|from)\s+)?iran\b|"
+                 r"\biran\s+(?:is\s+)?excluded\b|\b(?:do(?:es)? not|not)\s+accept(?:ing)?\s+(?:applicants|workers|candidates)\s+from\s+iran\b", text):
         return None
     if re.search(r"\b(?:us|usa|eu|europe|uk|canada)\s+only\b", text):
         return None

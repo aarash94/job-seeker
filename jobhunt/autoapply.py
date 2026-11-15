@@ -19,7 +19,7 @@ from pathlib import Path
 import jobs
 from ai_fit import assess, deepseek_json, draft_answer
 from applicant import cv_facts, load_applicant
-from applications import drain_queue, requeue_review, reserve_resolved, recover_interrupted
+from applications import drain_queue, requeue_review, reserve_resolved, recover_interrupted, recover_discovery, prune_queue
 from eligibility import hard_exclusion, location_path
 
 
@@ -149,6 +149,10 @@ def _telegram_results(results):
         time.sleep(1)
 
 
+def report_progress(kind, index, total, row, result):
+    print(f"{kind} {index}/{total}: {row['company']} — {row['title']} → {result['state']}", flush=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Discover and process eligible jobs locally; dry run by default")
     parser.add_argument("--queued", action="store_true", help="process only previously queued jobs; skip discovery")
@@ -173,7 +177,12 @@ def main(argv=None):
         return 0
     if not args.queued:
         jobs.run(queue_applications=True, send_digest=False)
+    else:
+        print("Using existing application queue; skipping discovery.", flush=True)
     conn = jobs.db()
+    recovered = recover_discovery(conn, jobs.TODAY)
+    if recovered:
+        print(f"Recovered {recovered} eligible jobs from the interrupted {jobs.TODAY} discovery.", flush=True)
     interrupted = conn.execute("select a.id, j.company, j.title, j.url from applications a join jobs j on j.id=a.job_id "
                                "where a.state='checking'").fetchall()
     recover_interrupted(conn)
@@ -183,6 +192,9 @@ def main(argv=None):
                            for row in interrupted])
     if args.resume:
         requeue_review(conn, args.resume)
+    removed = prune_queue(conn, jobs.TODAY)
+    if removed:
+        print(f"Removed {removed} queued jobs outside the current scope.", flush=True)
     rows = _queued(conn)
     if not rows:
         print("No queued applications. Status:", _write_report(conn))
@@ -217,18 +229,23 @@ def main(argv=None):
                 page.close()
 
         if args.submit:
-            counts = drain_queue(conn, handle, lambda row, result: results.append((dict(row), result)))
+            def notice(row, result):
+                results.append((dict(row), result))
+                report_progress("application", len(results), len(rows), row, result)
+
+            counts = drain_queue(conn, handle, notice)
             print("Submitted run:", counts)
             report = _write_report(conn)
             print("Status:", report)
             _telegram_results(results)
         else:
-            for row in rows:
+            for index, row in enumerate(rows, 1):
                 try:
                     result = handle(dict(row))
                 except Exception:
                     result = {"state": "needs_review", "reason": "preview failed", "url": row["url"]}
                 results.append((dict(row), result))
+                report_progress("preview", index, len(rows), row, result)
             preview = jobs.HERE / "application-preview.json"
             preview.write_text(json.dumps([{"id": row["id"], "company": row["company"], "title": row["title"],
                                            "url": result.get("url", row["url"]), "state": result["state"],

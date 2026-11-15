@@ -6,8 +6,6 @@ import re
 import sqlite3
 import urllib.parse
 
-from eligibility import hard_exclusion
-
 DIRECT_SOURCES = {"greenhouse", "lever", "ashby", "smartrecruiters", "workable", "bamboohr", "personio"}
 
 
@@ -37,6 +35,16 @@ def _key(url: str) -> str:
     return hashlib.sha256((host + path + "?" + urllib.parse.urlencode(query)).encode()).hexdigest()[:24]
 
 
+def _queue_eligible(item: dict, day: str) -> bool:
+    from jobs import CFG, score, target_location
+    if not item.get("url") or not target_location(item) or score(item) < CFG.get("min_score", 8):
+        return False
+    try:
+        return not item["posted"] or (dt.date.fromisoformat(day) - dt.date.fromisoformat(item["posted"])).days <= 7
+    except ValueError:
+        return False
+
+
 def enqueue_new(conn: sqlite3.Connection, fetched_day: str, job_ids=None) -> int:
     """Queue only IDs inserted by this discovery run, never historical rows."""
     ensure_schema(conn)
@@ -47,14 +55,7 @@ def enqueue_new(conn: sqlite3.Connection, fetched_day: str, job_ids=None) -> int
     count = 0
     for job in rows:
         item = dict(job)
-        if item["region"] == "Iran" or item["score"] < 5 or hard_exclusion(item):
-            continue
-        try:
-            if item["posted"] and (dt.date.fromisoformat(fetched_day) - dt.date.fromisoformat(item["posted"])).days > 7:
-                continue
-        except ValueError:
-            continue
-        if not item["url"]:
+        if not _queue_eligible(item, fetched_day):
             continue
         existing = conn.execute("select id,state,reason from applications where job_id=?", (item["id"],)).fetchone()
         if existing:
@@ -71,6 +72,32 @@ def enqueue_new(conn: sqlite3.Connection, fetched_day: str, job_ids=None) -> int
         count += cursor.rowcount
     conn.commit()
     return count
+
+
+def recover_discovery(conn: sqlite3.Connection, fetched_day: str, batch_size: int = 400) -> int:
+    """Queue eligible rows saved before an interrupted discovery could finish."""
+    total, last_id = 0, ""
+    while True:
+        ids = [row[0] for row in conn.execute(
+            "select id from jobs where fetched=? and id>? order by id limit ?", (fetched_day, last_id, batch_size))]
+        if not ids:
+            return total
+        total += enqueue_new(conn, fetched_day, ids)
+        last_id = ids[-1]
+
+
+def prune_queue(conn: sqlite3.Connection, day: str) -> int:
+    """Remove previously queued rows that fail the current location or fit rules."""
+    rows = conn.execute("select a.id application_id,j.* from applications a join jobs j on j.id=a.job_id "
+                        "where a.state='queued'").fetchall()
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    removed = 0
+    for row in rows:
+        if not _queue_eligible(dict(row), day):
+            removed += conn.execute("update applications set state='skipped',reason='outside current job scope',updated_at=? "
+                                    "where id=? and state='queued'", (now, row["application_id"])).rowcount
+    conn.commit()
+    return removed
 
 
 def reserve_resolved(conn: sqlite3.Connection, application_id: str, form_url: str) -> bool:

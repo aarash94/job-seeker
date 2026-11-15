@@ -1,14 +1,15 @@
 # jobhunt
 
-Daily job discovery for a Python / Odoo back-end engineer looking at Iran, the Gulf, Europe, Canada, Australia,
-New Zealand and remote work worldwide. At the scheduled times it pulls about twenty sources, scores each posting against a keyword profile,
+Daily job discovery for a Python / Odoo back-end engineer looking at the Netherlands, Canada, USA, Belgium,
+Australia, New Zealand, Finland, Norway, Denmark, Sweden, Germany, the six Gulf countries, Singapore and Malaysia.
+Worldwide remote work is included only when the listing explicitly accepts applicants working from Iran. At the scheduled times it pulls international sources, scores each posting against a keyword profile,
 writes a Markdown inbox and sends the new matches to a Telegram chat. A separate local command can preview or submit eligible employer-form applications when you start it manually.
 
 What it looks for: Python back-end roles (Django, FastAPI, Flask), Odoo development, AI and machine-learning engineering
 including internships, quant and fintech roles in Python or Go, and Go internships. Search terms live in `config.json`,
 scoring weights at the top of `jobs.py`.
 
-The Netherlands, Canada, Belgium, Australia, New Zealand, Finland, Sweden, Norway and Denmark each have their own
+The Netherlands, Canada, Belgium, Australia, New Zealand, Finland, Sweden, Norway, Denmark, Germany, Singapore and Malaysia each have their own
 flagged group in Telegram and their own section in the Markdown inbox. Each country searches the full role profile
 plus data engineering, data science, quantitative research, research engineering and MLOps.
 Relevant titles qualify even when the source omits a description; Python and Go mentions rank higher. Country names,
@@ -19,7 +20,7 @@ Discovery uses Python 3.9+ standard library and the `curl` that ships with macOS
 
 ## Sources
 
-- LinkedIn public job search (paced, read-only), Jobinja, JobVision, Quera Magnet, Ponisha, Parscoders
+- LinkedIn public job search (paced, read-only)
 - RemoteOK, Remotive, Himalayas, Jobicy, Working Nomads, We Work Remotely, Hacker News "Who is hiring",
   Arbeitnow, Landing.jobs, Relocate.me
 - Careers feeds of the companies in `config.json` (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, BambooHR, Personio)
@@ -30,9 +31,7 @@ Discovery uses Python 3.9+ standard library and the `curl` that ships with macOS
 - With free API keys in `secrets.json`: JSearch (reaches Indeed, Bayt, GulfTalent and Naukrigulf through Google Jobs),
   Jooble and Adzuna. Those four sites block scripts directly.
 
-LinkedIn, JSearch and Jooble are configured for all nine dedicated countries. Adzuna additionally searches Canada,
-Belgium, Australia and New Zealand; its [supported country list](https://developer.adzuna.com/activedocs) does not include
-Finland, Sweden, Norway or Denmark. The Hub was considered but blocked the verification request, so it is not enabled.
+LinkedIn, JSearch and Jooble are configured for the requested countries. Adzuna searches only its configured supported markets.
 Additional sources do not guarantee matches in every country on every run. The keyed aggregators remain optional;
 the expanded country/keyword combinations use more of their API quotas.
 
@@ -40,9 +39,9 @@ the expanded country/keyword combinations use more of their API quotas.
 
 1. `git clone git@github.com:aarash94/job-seeker.git` and `cd job-seeker/jobhunt`
 2. Copy `secrets.example.json` to `secrets.json` and fill in what you have. Every entry is optional; an empty one skips that source.
-3. `python test_jobs.py` (prints `ok` lines), then `python jobs.py run`. Expanded country searches take longer: LinkedIn
-   requests are paced and sources run sequentially with one worker. Open `inbox.md`
-   in Notepad or VS Code; in PowerShell use `Get-Content inbox.md -Encoding UTF8` so Persian titles display correctly.
+3. `python test_jobs.py` (prints `ok` lines), then `python jobs.py run`. LinkedIn
+   requests are paced and sources run sequentially with one worker. Each source prints a progress line. Open `inbox.md`
+   in Notepad or VS Code.
 
 ### Telegram
 
@@ -68,7 +67,7 @@ In Task Scheduler, open **JobSeekerBot → Properties → Settings** and uncheck
 Log: `logs\serve.log`. Stop it with `schtasks /End /TN JobSeekerBot`; after a `git pull`, stop and start it again so the
 new code loads.
 
-When upgrading to the dedicated country searches, stop the bot, update the checkout, then run `python jobs.py rescore`
+When upgrading the country and score rules, stop the bot, update the checkout, then run `python jobs.py rescore`
 once from `jobhunt` before restarting it. This moves stored jobs into the country groups and applies the new scores
 while keeping their delivery history. The next scheduled run rebuilds the inbox and sends new matches as usual.
 
@@ -80,10 +79,10 @@ The Windows scheduled task still handles discovery only. Start applications manu
 
 1. Create a local environment and install the application dependencies: `python3 -m venv .venv` then `.venv/bin/python -m pip install -r requirements-autoapply.txt`. On this Mac the installed Chrome browser is used. On Linux, install Playwright Chromium and set `AUTOAPPLY_BROWSER_CHANNEL=chromium`.
 2. Copy `profile.example.json` to `profile.json`. Fill in your contact information and the absolute path to your **current original PDF resume**. The profile, browser state, previews and status report are ignored by Git. The profile must accurately say `work_authorized_abroad: false` and `needs_sponsorship: true`.
-3. Run `.venv/bin/python autoapply.py` for discovery plus a dry run. It never clicks Submit. If needed, it prompts for your DeepSeek API key without showing it on screen; you can also set `DEEPSEEK_API_KEY` in your environment. Review `application-preview.json`.
+3. Run `.venv/bin/python autoapply.py` for discovery plus a dry run. It never clicks Submit. If a prior discovery was interrupted on the same day, use `.venv/bin/python autoapply.py --queued` to recover its eligible saved jobs without fetching again. If needed, the command prompts for your DeepSeek API key without showing it on screen; you can also set `DEEPSEEK_API_KEY` in your environment. Review `application-preview.json`. Source and per-job progress prints as it works.
 4. After confirming the target employer form, run `.venv/bin/python autoapply.py --submit` to discover new jobs and process the queue, or add `--queued` to process only the existing queue. Confirm outcomes in `applications.md` and Telegram. An `applied` result means a confirmation was visible; an `uncertain` result must be checked manually before any retry.
 
-The bot excludes Iran jobs, Research Scientist, Analytics Engineer, DevOps, Lead and Staff titles, and roles requiring more than five years. It considers all other searched fields, then requires evidence of CV fit. On-site or hybrid jobs need explicit visa sponsorship **and** relocation support; worldwide remote jobs must accept applicants based in Iran. Required questions without a verified answer stop before submission. For experience questions, DeepSeek selects exact passages from the original CV; motivation, cover-letter, salary and other personal questions require your answer. The resume language is kept intact, but no AI detector result can be guaranteed.
+The bot excludes positions outside the requested destinations, Iran based jobs and boards, Research Scientist, Analytics Engineer, DevOps, Lead, Staff, manager, sales, support and QA titles, and roles requiring more than five years. The discovery score threshold is 8; this is a preliminary relevance filter, not proof of CV fit. On-site or hybrid jobs need explicit visa sponsorship **and** relocation support; worldwide remote jobs must accept applicants based in Iran. Required questions without a verified answer stop before submission. For experience questions, DeepSeek selects exact passages from the original CV; motivation, cover-letter, salary and other personal questions require your answer. The resume language is kept intact, but no AI detector result can be guaranteed.
 
 LinkedIn Easy Apply remains yours to submit manually. The public LinkedIn search feed does not reliably identify the Apply button, so LinkedIn-only postings without a verified employer destination appear as `needs_review` with an unresolved button type. Independently found employer application pages can be processed directly. An employer form that needs registration, login or CAPTCHA also appears in `needs_review`, with its link and application ID in `applications.md`. For manual account setup, run `.venv/bin/python autoapply.py --login 'EMPLOYER_URL'`, finish in the opened browser, then run `.venv/bin/python autoapply.py --queued --resume APPLICATION_ID --submit`. The saved browser session stays in the ignored `browser-state/` directory.
 
@@ -104,11 +103,11 @@ The DeepSeek fit check receives job text and resume facts with contact lines rem
 ## Tuning (`config.json`)
 
 - `keywords` and `keywords_fa`: search terms sent to the sources.
-- `min_score`: inbox threshold, 5 by default. Lower it to see more, raise it to see less.
-- `max_age_days`: postings older than this are ignored, 90 by default.
+- `min_score`: inbox and application queue threshold, 8 by default. Lower it to see more, raise it to see less.
+- `max_age_days`: postings older than this are ignored, 7 by default.
 - `schedule.times` and `schedule.utc_offset`: when `serve` runs, 08:30 and 20:30 at UTC+03:30 by default.
 - `linkedin.locations`, `jsearch.countries`, `jooble.locations`, `adzuna.countries`: where to look.
-- `country_search.keywords`: extra terms shared by all nine dedicated countries on LinkedIn, JobTech and the keyed
+- `country_search.keywords`: extra terms shared by the requested countries on LinkedIn, JobTech and the keyed
   aggregators, alongside the base `keywords`. The legacy `netherlands.keywords` is accepted when `country_search` is absent.
   JSearch, Jooble and Adzuna still need their optional API keys. Other regional search terms and scores stay the same.
 - `companies`: any employer that uses one of the supported ATS systems, keyed by its board token.

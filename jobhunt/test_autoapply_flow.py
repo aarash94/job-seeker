@@ -3,9 +3,11 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from contextlib import redirect_stdout
+from io import StringIO
 
 import jobs
-from applications import drain_queue, reserve_resolved
+from applications import drain_queue, reserve_resolved, recover_discovery
 from autoapply import main as local_main, _write_report
 
 
@@ -74,5 +76,28 @@ with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
     assert not digest.called
     conn = jobs.db()
     assert conn.execute("select count(*) from applications").fetchone()[0] == 1
+    conn.close()
+
+with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
+    def first_source():
+        return [posting]
+
+    def second_source():
+        check = jobs.db()
+        queued_now = check.execute("select count(*) from applications where state='queued'").fetchone()[0]
+        check.close()
+        assert queued_now == 1, "first source was not checkpointed before the second source"
+        return []
+
+    output = StringIO()
+    with patch.object(jobs, "SOURCES", [first_source, second_source]), patch.object(jobs, "telegram"), redirect_stdout(output):
+        jobs.run(queue_applications=True, send_digest=False)
+    assert "source 1/2" in output.getvalue() and "source 2/2" in output.getvalue()
+
+with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
+    conn = jobs.db()
+    jobs.store(conn, [posting])
+    assert recover_discovery(conn, jobs.TODAY, batch_size=1) == 1
+    assert recover_discovery(conn, jobs.TODAY, batch_size=1) == 0
     conn.close()
 print("ok autoapply flow")

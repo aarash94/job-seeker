@@ -14,7 +14,7 @@ the Telegram token and is merged over it. An empty key just skips that source.
 import datetime as dt, email.utils, hashlib, html, json, re, sqlite3, subprocess, sys, time, urllib.parse
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from eligibility import hard_exclusion
+from eligibility import hard_exclusion, location_path, IRAN_REMOTE_LOCATION
 from applications import DIRECT_SOURCES
 
 HERE = Path(__file__).resolve().parent
@@ -53,8 +53,8 @@ def log(msg):
 
 # ---------------------------------------------------------------- fetching
 # curl instead of urllib because Python 3.9's LibreSSL fails the TLS handshake on several sites (quera.org).
-def fetch(url, data=None, headers=(), retries=2):
-    cmd = ["curl", "-sSL", "--max-time", "45", "-A", UA, "-o", "-", "-w", "\n__CODE__%{http_code}",
+def fetch(url, data=None, headers=(), retries=2, timeout=45):
+    cmd = ["curl", "-sSL", "--max-time", str(timeout), "-A", UA, "-o", "-", "-w", "\n__CODE__%{http_code}",
            "-H", "Accept-Language: en-US,en;q=0.9,fa;q=0.8"]
     for h in headers:
         cmd += ["-H", h]
@@ -123,8 +123,8 @@ SKILLS = {  # title hits count double, description hits once
     "api": 1, "linux": 1, "sqlalchemy": 1, "microservice": 1, "grafana": 1, "prometheus": 1, "sentry": 1,
     "پایتون": 4, "جنگو": 3, "بک‌اند": 2, "بک اند": 2, "بکند": 2, "هوش مصنوعی": 3, "یادگیری ماشین": 3}
 TITLE_ONLY = {"go": 3, "ai": 2, "ml": 2, "intern": 1, "internship": 1}   # too ambiguous inside descriptions
-COUNTRY_SKILLS = {"data engineer": 3, "data engineering": 3, "data scientist": 3, "data science": 3,
-                  "research engineer": 3, "mlops": 3}
+COUNTRY_SKILLS = {"data engineer": 4, "data engineering": 4, "data scientist": 4, "data science": 4,
+                  "research engineer": 4, "mlops": 4}
 BONUS = {"relocation": 4, "relocate": 4, "visa": 4, "sponsorship": 3, "work permit": 3, "blue card": 3, "remote": 2,
          "worldwide": 1, "anywhere": 1}
 PENALTY = {"senior": 1, "lead": 1, "staff": 2, "principal": 2, "head of": 3, "manager": 2, "director": 3, "10+ years": 2,
@@ -182,6 +182,7 @@ def score(j):
 # Explicit country names take precedence over cities and ambiguous codes (NL is also a Canadian province).
 COUNTRIES = {
     "Netherlands": ("nl", r"netherlands|nederland", r"amsterdam|rotterdam|utrecht|the hague|den haag|eindhoven|delft|groningen|leiden|haarlem|tilburg|breda|arnhem|nijmegen|almere|amersfoort|enschede|maastricht|zaandam|hilversum|s-hertogenbosch|den bosch|zwolle|leeuwarden|apeldoorn|north holland|south holland"),
+    "Germany": ("de", r"germany|deutschland", r"berlin|munich|münchen|hamburg|frankfurt|cologne|köln|düsseldorf|dusseldorf|stuttgart|dortmund|leipzig|dresden|bonn|karlsruhe|heidelberg|nuremberg|nürnberg"),
     "Canada": ("ca", r"canada", r"toronto|vancouver|montreal|montréal|ottawa|calgary|edmonton|waterloo|quebec|québec|winnipeg|halifax|ontario|british columbia"),
     "Belgium": ("be", r"belgium|belgië|belgie|belgique|belgien", r"brussels|bruxelles|brussel|antwerp|antwerpen|ghent|gent|leuven|liege|liège|namur|bruges|brugge|mechelen|louvain"),
     "Australia": ("au", r"australia", r"sydney|melbourne|brisbane|perth|adelaide|canberra|hobart|gold coast|new south wales"),
@@ -190,11 +191,15 @@ COUNTRIES = {
     "Sweden": ("se", r"sweden|sverige", r"stockholm|gothenburg|göteborg|goteborg|malmö|malmo|uppsala|lund|linköping|linkoping|västerås|vasteras"),
     "Norway": ("no", r"norway|norge|noreg", r"oslo|bergen|trondheim|stavanger|tromsø|tromso|lysaker|fornebu"),
     "Denmark": ("dk", r"denmark|danmark", r"copenhagen|københavn|kobenhavn|aarhus|århus|odense|aalborg|ålborg|lyngby|frederiksberg"),
+    "Singapore": ("sg", r"singapore", r"singapore"),
+    "Malaysia": ("my", r"malaysia", r"kuala lumpur|selangor|penang|george town|johor bahru|putrajaya|cyberjaya"),
 }
 COUNTRIES = {name: (code, re.compile(r"(?<!\w)(?:" + names + r")(?!\w)"),
                     re.compile(r"(?<!\w)(?:" + cities + r")(?!\w)"))
              for name, (code, names, cities) in COUNTRIES.items()}
 COUNTRY_NAMES = {code: name for name, (code, _, _) in COUNTRIES.items()}
+COUNTRY_NAMES.update({"us": "USA", "ae": "United Arab Emirates", "om": "Oman", "qa": "Qatar",
+                      "sa": "Saudi Arabia", "kw": "Kuwait", "bh": "Bahrain"})
 
 REGIONS = [
     ("Iran", r"iran|ایران", r"tehran|تهران|isfahan|shiraz|mashhad|tabriz|karaj"),
@@ -221,6 +226,8 @@ def region(j):
     for name, (_, names, _) in COUNTRIES.items():
         if names.search(location):
             return name
+    if IRAN_REMOTE_LOCATION.search(location):
+        return "Remote"
     for name, country_names, _ in REGIONS:
         if name != "Remote" and country_names.search(location):
             return name
@@ -242,9 +249,41 @@ def region(j):
     return "Remote" if j.get("remote") else "Other"
 
 
+GULF_LOCATION = re.compile(r"\b(?:uae|united arab emirates|oman|kuwait|qatar|saudi(?: arabia)?|bahrain|"
+                           r"dubai|abu dhabi|sharjah|muscat|doha|riyadh|jeddah|dammam|manama)\b", re.I)
+USA_LOCATION = re.compile(r"\b(?:united states|usa|u\.s\.|us|new york|san francisco|seattle|boston|chicago|"
+                          r"austin|denver|los angeles|miami|atlanta|nyc|california|texas|washington|florida)\b", re.I)
+IRAN_REMOTE_EVIDENCE = re.compile(r"\b(?:including|includes|accepts?\s+(?:applicants|workers|candidates)\s+from|"
+                                  r"eligible\s+in|available\s+in)\s+iran\b|"
+                                  r"\b(?:applicants|workers|candidates)\s+from\s+iran\s+(?:are\s+)?accepted\b", re.I)
+
+
+def target_location(j):
+    """Only requested destinations, or explicitly Iran-compatible worldwide remote work."""
+    if hard_exclusion(j):
+        return None
+    reg = region(j)
+    location = j.get("location", "")
+    if (j.get("remote") or "remote" in location.lower()) and re.search(
+            r"\b(?:us|usa|united states|canada|eu|europe|uk)\s+only\b", location, re.I):
+        return None
+    if reg in COUNTRIES and (COUNTRIES[reg][1].search(location.lower()) or COUNTRIES[reg][2].search(location.lower())
+                             or location.lower() == COUNTRIES[reg][0]
+                             or re.search(r"[,/(-]\s*" + COUNTRIES[reg][0] + r"\s*\)?$", location.lower())):
+        return reg
+    if reg == "Gulf" and GULF_LOCATION.search(location):
+        return reg
+    if reg == "USA" and USA_LOCATION.search(location):
+        return reg
+    text = location + ". " + (j.get("descr") or "")
+    if reg == "Remote" and IRAN_REMOTE_EVIDENCE.search(text) and location_path(j, text) == "remote_iran":
+        return reg
+    return None
+
+
 def search_keywords(keywords, location):
     """Use the whole profile plus data/quant searches in the dedicated country groups."""
-    if region(dict(source="", title="", location=location)) not in COUNTRIES:
+    if region(dict(source="", title="", location=country_name(location))) not in (*COUNTRIES, "Gulf", "USA"):
         return list(dict.fromkeys(keywords))
     extra = CFG.get("country_search", CFG.get("netherlands", {})).get("keywords", [])
     return list(dict.fromkeys(keywords + CFG.get("keywords", []) + extra))
@@ -392,19 +431,27 @@ def linkedin():
     cfg = CFG["linkedin"]
     queries = [(kw, loc, "") for loc in cfg["locations"] for kw in search_keywords(cfg["keywords"], loc)] + [(kw, "Worldwide", "&f_WT=2") for kw in cfg["keywords"]]
     out = []
-    for kw, loc, extra in queries:
+    failures = 0
+    for index, (kw, loc, extra) in enumerate(queries, 1):
         for start in range(0, cfg.get("pages", 2) * 10, 10):
             url = (f"https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords={urllib.parse.quote(kw)}"
                    f"&location={urllib.parse.quote(loc)}&f_TPR=r604800&sortBy=DD{extra}&start={start}")
             try:
-                found = parse_linkedin(fetch(url, retries=2), remote=bool(extra))
+                found = parse_linkedin(fetch(url, retries=0, timeout=15), remote=bool(extra))
+                failures = 0
             except Exception as e:
                 log(f"linkedin {kw}/{loc}/{start}: {e}")
+                failures += 1
+                if failures >= 5:
+                    log("linkedin: stopped after five consecutive request failures")
+                    return out
                 break
             out += found
             time.sleep(cfg.get("delay", 4))
             if len(found) < 10:
                 break
+        if index == 1 or index % 5 == 0 or index == len(queries):
+            print(f"linkedin: {index}/{len(queries)} query groups ({loc})", file=sys.stderr, flush=True)
     return out
 
 
@@ -590,7 +637,7 @@ def adzuna():
 
 
 SOURCES = [remoteok, remotive, himalayas, jobicy, workingnomads, arbeitnow, weworkremotely, hn_hiring, landingjobs, jobtech, linkedin,
-           jobinja, jobvision, quera, ponisha, parscoders, relocateme, ats, jsearch, jooble, adzuna]
+           relocateme, ats, jsearch, jooble, adzuna]
 
 
 # ---------------------------------------------------------------- storage + inbox
@@ -611,9 +658,10 @@ def fingerprint(j):
 
 
 def store(c, jobs, inserted_ids=None):
-    new, cutoff = 0, (dt.date.today() - dt.timedelta(days=CFG.get("max_age_days", 90))).isoformat()
+    new, cutoff = 0, (dt.date.fromisoformat(TODAY) - dt.timedelta(days=CFG.get("max_age_days", 7))).isoformat()
     for j in jobs:
-        if not j["url"] or not j["title"] or (j["posted"] and j["posted"] < cutoff):
+        if (not j["url"] or not j["title"] or not target_location(j) or score(j) < CFG.get("min_score", 8)
+                or (j["posted"] and j["posted"] < cutoff)):
             continue
         jid, fp = hashlib.sha1(j["url"].encode()).hexdigest()[:16], fingerprint(j)
         if c.execute("select 1 from jobs where id=?", (jid,)).fetchone():
@@ -638,17 +686,22 @@ def store(c, jobs, inserted_ids=None):
     return new
 
 
-ORDER = ["Gulf", "Iran", "Remote", *COUNTRIES, "Europe", "Turkey", "Other", "USA"]
+ORDER = ["Gulf", "Remote", *COUNTRIES, "USA"]
 
 
 def write_inbox(c, counts=None, everything=False):
-    m = CFG.get("min_score", 5)
-    where, args = ("", (m,)) if everything else ("and (shown is null or shown=?)", (m, TODAY))   # same-day reruns keep today's list
-    rows = c.execute(f"select * from jobs where score>=? {where} order by score desc, posted desc", args).fetchall()
-    hidden = c.execute("select count(*) from jobs where score<? and fetched=?", (m, TODAY)).fetchone()[0]
+    m = CFG.get("min_score", 8)
+    cutoff = (dt.date.fromisoformat(TODAY) - dt.timedelta(days=CFG.get("max_age_days", 7))).isoformat()
+    where, args = ("", (m, cutoff)) if everything else ("and (shown is null or shown=?)", (m, cutoff, TODAY))
+    rows = []
+    for row in c.execute(f"select * from jobs where score>=? and (posted is null or posted='' or posted>=?) {where} order by score desc, posted desc", args):
+        item = dict(row)
+        if target_location(item):
+            item["region"] = region(item)
+            rows.append(item)
     lines = [f"# Job inbox, {TODAY}", "",
-             f"{len(rows)} jobs at score >= {m}; {hidden} fetched today were hidden below the threshold "
-             f"(`python3 jobs.py inbox --all` rebuilds from everything stored).", ""]
+             f"{len(rows)} recent jobs in the requested locations at score >= {m}. "
+             f"`python3 jobs.py inbox --all` rebuilds from all eligible stored jobs.", ""]
     if counts:
         lines += ["Fetched today: " + ", ".join(f"{k} {tot} ({new} new)" for k, (tot, new) in sorted(counts.items(), key=lambda x: -x[1][0])), ""]
     for reg in ORDER:
@@ -665,15 +718,15 @@ def write_inbox(c, counts=None, everything=False):
     (HERE / "inbox.md").write_text(text, encoding="utf-8-sig")          # BOM: Windows tools then read it as UTF-8
     (HERE / "inbox" / f"{TODAY}.md").write_text(text, encoding="utf-8-sig")
     fresh = [r for r in rows if r["shown"] is None]
-    c.execute("update jobs set shown=? where shown is null and score>=?", (TODAY, m))
+    c.executemany("update jobs set shown=? where id=? and shown is null", [(TODAY, r["id"]) for r in rows])
     c.commit()
     return rows, fresh
 
 
 # ---------------------------------------------------------------- telegram
-FLAG = {"Gulf": "🇦🇪", "Iran": "🇮🇷", "Remote": "🌍", "Netherlands": "🇳🇱", "Canada": "🇨🇦", "Belgium": "🇧🇪",
+FLAG = {"Gulf": "🇦🇪", "Remote": "🌍", "Netherlands": "🇳🇱", "Canada": "🇨🇦", "Belgium": "🇧🇪",
         "Australia": "🇦🇺", "New Zealand": "🇳🇿", "Finland": "🇫🇮", "Sweden": "🇸🇪", "Norway": "🇳🇴", "Denmark": "🇩🇰",
-        "Europe": "🇪🇺", "Turkey": "🇹🇷", "Other": "🗺", "USA": "🇺🇸"}
+        "Germany": "🇩🇪", "Singapore": "🇸🇬", "Malaysia": "🇲🇾", "USA": "🇺🇸"}
 
 
 def telegram_messages(rows, per_region=10):
@@ -707,7 +760,7 @@ def telegram(fresh):
     if not tg.get("token") or not tg.get("chat_id"):
         return
     per = tg.get("max_per_region", 10)
-    head = f"📬 <b>Job inbox {TODAY}</b>: {len(fresh)} new jobs at score ≥ {CFG.get('min_score', 5)}, top {per} per region below, everything is in inbox.md."
+    head = f"📬 <b>Job inbox {TODAY}</b>: {len(fresh)} new jobs at score ≥ {CFG.get('min_score', 8)}, top {per} per region below, everything is in inbox.md."
     for text in [head] + telegram_messages(fresh, per):
         try:
             tg_send(text)
@@ -737,13 +790,18 @@ def run(queue_applications=False, send_digest=True):
     global TODAY
     TODAY, c, counts = dt.datetime.now(_tz()).date().isoformat(), db(), {}   # per run, not per process start
     LOG.clear()
-    inserted_ids = []
-    for source in SOURCES:
+    for index, source in enumerate(SOURCES, 1):
+        name = source.__name__
+        print(f"source {index}/{len(SOURCES)} {name}: fetching", flush=True)
         found = _safe(source)
-        counts[source.__name__] = (len(found), store(c, found, inserted_ids if queue_applications else None))
-    if queue_applications:
-        from applications import enqueue_new
-        enqueue_new(c, TODAY, inserted_ids)
+        batch_ids = []
+        new = store(c, found, batch_ids if queue_applications else None)
+        queued = 0
+        if queue_applications:
+            from applications import enqueue_new
+            queued = enqueue_new(c, TODAY, batch_ids)
+        counts[name] = (len(found), new)
+        print(f"source {index}/{len(SOURCES)} {name}: {len(found)} fetched, {new} new, {queued} queued", flush=True)
     rows, fresh = write_inbox(c, counts)
     if send_digest:
         telegram(fresh)
@@ -802,7 +860,7 @@ if __name__ == "__main__":
     elif cmd == "rescore":
         rescore(db())
     elif cmd == "sources":
-        for r in db().execute("select source, count(*) n, sum(score>=?) good, max(fetched) last from jobs group by source order by n desc", (CFG.get("min_score", 5),)):
+        for r in db().execute("select source, count(*) n, sum(score>=?) good, max(fetched) last from jobs group by source order by n desc", (CFG.get("min_score", 8),)):
             print(f"{r['source']:18s} {r['n']:5d} stored  {r['good']:4d} above threshold  last {r['last']}")
     else:
         print(__doc__)
