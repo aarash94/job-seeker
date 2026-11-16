@@ -27,7 +27,10 @@ for name in ("Iran", "Turkey", "Cyprus", "France", "United Kingdom", "Europe", "
 
 for title in ("Machine Learning Engineering Manager", "AI Solutions Engineer", "QA Test Engineer",
               "AI Sales Specialist", "Marketing AI Manager", "Technical Support Engineer",
-              "Business Analyst - ERP & Odoo", "Data Science Expert - AI Content Specialist"):
+              "Business Analyst - ERP & Odoo", "Data Science Expert - AI Content Specialist",
+              "GTM Intern - AI Products", "Working Student - Data & AI", "Principal Machine Learning Engineer",
+              "VP, Machine Learning Engineer", "Postdoctoral Research Fellow - Data Scientist",
+              "Senior Data Architect / Data Engineer"):
     assert hard_exclusion({"source": "linkedin", "title": title, "location": "Germany", "descr": "Python"}), title
 
 assert not jobs.target_location(jobs.job("weworkremotely", "Python Engineer", "Acme", "USA Only",

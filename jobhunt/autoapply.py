@@ -19,7 +19,7 @@ from pathlib import Path
 import jobs
 from ai_fit import SURPLUS_CONFIG, assess, deepseek_json, draft_answer, provider_settings
 from applicant import cv_facts, load_applicant
-from applications import drain_queue, requeue_review, reserve_resolved, recover_interrupted, recover_discovery, prune_queue
+from applications import drain_queue, requeue_review, requeue_board_review, requeue_linkedin_review, reserve_resolved, recover_interrupted, recover_discovery, prune_queue
 from eligibility import hard_exclusion, location_path
 
 
@@ -63,7 +63,7 @@ def process_one(job: dict, applicant: dict, facts: str, page, request_json=deeps
     form = resolve_form(job, page)
     if form["state"] != "ready":
         return form
-    text = form["text"]
+    text = "\n".join(filter(None, (job.get("descr") or "", form["text"])))
     exclusion = hard_exclusion(job, text)
     if exclusion:
         return {"state": "skipped", "reason": exclusion, "url": form["url"]}
@@ -150,7 +150,8 @@ def _telegram_results(results):
 
 
 def report_progress(kind, index, total, row, result):
-    print(f"{kind} {index}/{total}: {row['company']} — {row['title']} → {result['state']}", flush=True)
+    detail = f": {result['reason']}" if result.get("reason") else ""
+    print(f"{kind} {index}/{total}: {row['company']} — {row['title']} → {result['state']}{detail}", flush=True)
 
 
 def discovery_needed(queued_count, *, queued, discover):
@@ -164,6 +165,8 @@ def main(argv=None):
     discovery.add_argument("--discover", action="store_true", help="fetch fresh postings even when jobs are already queued")
     parser.add_argument("--submit", action="store_true", help="actually click Submit on supported employer forms")
     parser.add_argument("--resume", metavar="ID", help="requeue one needs-review application after manual action")
+    parser.add_argument("--retry-board", action="store_true", help="retry saved board listings blocked before reaching an employer form")
+    parser.add_argument("--retry-linkedin", action="store_true", help="retry LinkedIn Apply links after signing in with --login")
     parser.add_argument("--login", metavar="URL", help="open an employer site for manual registration or login, saving browser cookies")
     parser.add_argument("--profile", type=Path, default=jobs.HERE / "profile.json")
     args = parser.parse_args(argv)
@@ -184,6 +187,10 @@ def main(argv=None):
     saved = jobs.db()
     recover_discovery(saved, jobs.TODAY)
     prune_queue(saved, jobs.TODAY)
+    if args.retry_board:
+        print(f"Retrying {requeue_board_review(saved, jobs.TODAY)} previously blocked board listings.", flush=True)
+    if args.retry_linkedin:
+        print(f"Retrying {requeue_linkedin_review(saved, jobs.TODAY)} LinkedIn listings.", flush=True)
     queued_count = saved.execute("select count(*) from applications where state='queued'").fetchone()[0]
     saved.close()
     if discovery_needed(queued_count, queued=args.queued, discover=args.discover):

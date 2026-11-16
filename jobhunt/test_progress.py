@@ -26,6 +26,7 @@ assert "ats: 1/1 Example: fetching" in ats_output.getvalue(), ats_output.getvalu
 assert ats_fetch.call_args.kwargs == {"retries": 0, "timeout": 20}, ats_fetch.call_args
 out = StringIO()
 with redirect_stdout(out):
-    report_progress("preview", 2, 7, {"company": "Acme", "title": "Python Engineer"}, {"state": "needs_review"})
-assert "preview 2/7" in out.getvalue() and "needs_review" in out.getvalue(), out.getvalue()
+    report_progress("preview", 2, 7, {"company": "Acme", "title": "Python Engineer"},
+                    {"state": "needs_review", "reason": "visa evidence is missing"})
+assert "preview 2/7" in out.getvalue() and "needs_review: visa evidence is missing" in out.getvalue(), out.getvalue()
 print("ok discovery progress")

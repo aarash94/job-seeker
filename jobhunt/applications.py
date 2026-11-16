@@ -132,12 +132,13 @@ def claim_next(conn: sqlite3.Connection):
                         (row["id"],)).fetchone() if row else None
 
 
-def finish(conn: sqlite3.Connection, application_id: str, state: str, reason: str = "", evidence: str = "") -> None:
+def finish(conn: sqlite3.Connection, application_id: str, state: str, reason: str = "", evidence: str = "",
+           form_url: str = "") -> None:
     if state not in {"applied", "skipped", "needs_review", "uncertain"}:
         raise ValueError("invalid application state")
-    cursor = conn.execute("update applications set state=?,reason=?,evidence=?,updated_at=? "
+    cursor = conn.execute("update applications set state=?,reason=?,evidence=?,form_url=coalesce(nullif(?,''),form_url),updated_at=? "
                           "where id=? and state in ('checking','uncertain')",
-                          (state, reason[:500], evidence[:500], dt.datetime.now(dt.timezone.utc).isoformat(), application_id))
+                          (state, reason[:500], evidence[:500], form_url[:2000], dt.datetime.now(dt.timezone.utc).isoformat(), application_id))
     conn.commit()
     if cursor.rowcount != 1:
         raise ValueError("application cannot be finalized from its current state")
@@ -161,6 +162,38 @@ def requeue_review(conn: sqlite3.Connection, application_id: str) -> None:
         raise ValueError("only needs-review applications may be resumed")
 
 
+def requeue_board_review(conn: sqlite3.Connection, day: str) -> int:
+    """Retry only board pages that stopped before a form or Submit was reached."""
+    rows = conn.execute("select a.id application_id,j.* from applications a join jobs j on j.id=a.job_id "
+                        "where a.state='needs_review' and a.reason in "
+                        "('one application form could not be identified','unsupported employer application page') "
+                        "and j.source!='linkedin'").fetchall()
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    count = 0
+    for row in rows:
+        if _queue_eligible(dict(row), day):
+            count += conn.execute("update applications set state='queued',reason='',updated_at=? where id=? and state='needs_review'",
+                                  (now, row["application_id"])).rowcount
+    conn.commit()
+    return count
+
+
+def requeue_linkedin_review(conn: sqlite3.Connection, day: str) -> int:
+    """Retry LinkedIn rows that stopped before an employer destination was known."""
+    rows = conn.execute("select a.id application_id,j.* from applications a join jobs j on j.id=a.job_id "
+                        "where a.state='needs_review' and j.source='linkedin' and a.reason in "
+                        "('LinkedIn Apply button type unresolved','LinkedIn login required to identify Apply button',"
+                        "'LinkedIn Apply destination unavailable')").fetchall()
+    now = dt.datetime.now(dt.timezone.utc).isoformat()
+    count = 0
+    for row in rows:
+        if _queue_eligible(dict(row), day):
+            count += conn.execute("update applications set state='queued',reason='',updated_at=? where id=? and state='needs_review'",
+                                  (now, row["application_id"])).rowcount
+    conn.commit()
+    return count
+
+
 def drain_queue(conn: sqlite3.Connection, process_one, notice=None) -> dict:
     """Process each queued item once with one caller; unexpected failures stay uncertain."""
     ensure_schema(conn)
@@ -175,7 +208,7 @@ def drain_queue(conn: sqlite3.Connection, process_one, notice=None) -> dict:
         except Exception:
             result = {"state": "uncertain", "reason": "application worker failed"}
             state = "uncertain"
-        finish(conn, row["id"], state, result.get("reason", ""), result.get("evidence", ""))
+        finish(conn, row["id"], state, result.get("reason", ""), result.get("evidence", ""), result.get("url", ""))
         counts[state] = counts.get(state, 0) + 1
         if notice:
             try:

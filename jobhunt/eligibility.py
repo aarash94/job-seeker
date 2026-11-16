@@ -13,6 +13,8 @@ EXCLUDED_TITLES = (
     r"\b(?:manager|director|head of|sales|marketing|recruiter|support|consultant|qa|tester|testing|analyst)\b",
     r"\bsolutions?\s+engineer\b",
     r"\bcontent\s+specialist\b",
+    r"\b(?:principal|vp|vice president|postdoc(?:toral)?|architect|gtm|go[ -]to[ -]market)\b",
+    r"\bworking student\b",
 )
 IRAN_LOCATION = re.compile(r"\b(?:iran|tehran|isfahan|shiraz|mashhad|tabriz|karaj)\b|ایران|تهران", re.I)
 IRAN_REMOTE_LOCATION = re.compile(r"\bremote\b.*\b(?:worldwide|anywhere(?: in the world)?)\b.*\b(?:including|includes)\s+iran\b", re.I)

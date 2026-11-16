@@ -1,7 +1,7 @@
 """Run with python3 test_applications.py."""
 
 import sqlite3
-from applications import ensure_schema, enqueue_new, claim_next, finish, recover_interrupted, requeue_review, reserve_resolved
+from applications import ensure_schema, enqueue_new, claim_next, finish, recover_interrupted, requeue_review, reserve_resolved, requeue_board_review, requeue_linkedin_review
 
 
 def database():
@@ -88,4 +88,25 @@ upgraded.commit()
 assert enqueue_new(upgraded, "2026-11-15", ["linked"]) == 1
 assert upgraded.execute("select count(*) from applications").fetchone()[0] == 1
 assert upgraded.execute("select state from applications").fetchone()[0] == "queued"
+
+retry = database()
+retry.executemany("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)", [
+    ("jobtech", "jobtech", "Python Engineer", "A", "Sweden", "https://example.com/a", "2026-11-15", "", 12, "Sweden", "2026-11-15", 0),
+    ("linkedin", "linkedin", "Python Engineer", "B", "Canada", "https://example.com/b", "2026-11-15", "", 12, "Canada", "2026-11-15", 0),
+    ("login", "jobicy", "Python Engineer", "C", "Germany", "https://example.com/c", "2026-11-15", "", 12, "Germany", "2026-11-15", 0),
+    ("done", "arbeitnow", "Python Engineer", "D", "Germany", "https://example.com/d", "2026-11-15", "", 12, "Germany", "2026-11-15", 0),
+])
+retry.executemany("insert into applications(id,job_id,state,reason,created_at,updated_at) values(?,?,?,?,?,?)", [
+    ("a", "jobtech", "needs_review", "one application form could not be identified", "now", "now"),
+    ("b", "linkedin", "needs_review", "LinkedIn Apply button type unresolved", "now", "now"),
+    ("c", "login", "needs_review", "registration or login required", "now", "now"),
+    ("d", "done", "applied", "confirmed", "now", "now"),
+])
+assert requeue_board_review(retry, "2026-11-15") == 1
+assert dict(retry.execute("select job_id,state from applications")) == {"jobtech": "queued", "linkedin": "needs_review", "login": "needs_review", "done": "applied"}
+assert requeue_linkedin_review(retry, "2026-11-15") == 1
+assert dict(retry.execute("select job_id,state from applications"))["linkedin"] == "queued"
+retried = claim_next(retry)
+finish(retry, retried["id"], "needs_review", "registration or login required", form_url="https://employer.example/apply")
+assert retry.execute("select form_url from applications where id=?", (retried["id"],)).fetchone()[0] == "https://employer.example/apply"
 print("ok application queue")

@@ -16,14 +16,93 @@ def _posting_text(page) -> str:
         "return copy.textContent.replace(/\\s+/g, ' ').trim(); }")
 
 
+def jobtech_apply_url(posting_url: str):
+    """Use the employer application URL supplied by Sweden's JobTech API."""
+    match = re.search(r"/platsbanken/annonser/(\d+)", posting_url)
+    if not match:
+        return None
+    import jobs
+    ad = jobs.fetch_json(f"https://jobsearch.api.jobtechdev.se/ad/{match.group(1)}", retries=0, timeout=15)
+    target = (ad.get("application_details") or {}).get("url")
+    return target if target and urlsplit(target).scheme == "https" else None
+
+
+def _board_apply_url(page, source: str):
+    label = "Apply Now" if source == "arbeitnow" else "Apply for this position"
+    links = page.locator("a[href]").evaluate_all(
+        "els => els.map(e => ({text:(e.textContent || '').trim(), raw:e.getAttribute('href'), url:e.href}))")
+    matches = {link["url"] for link in links if link["text"].lower() == label.lower() and link["raw"]
+               and urlsplit(link["url"]).scheme in {"https", "file"}}
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def has_linkedin_session(page) -> bool:
+    return any(cookie["name"] == "li_at" for cookie in page.context.cookies("https://www.linkedin.com"))
+
+
+def linkedin_apply_url(job: dict, page):
+    posting_url = job.get("url", "")
+    if not has_linkedin_session(page):
+        return {"state": "needs_review", "reason": "LinkedIn login required to identify Apply button", "url": posting_url}
+    page.goto(posting_url, wait_until="domcontentloaded", timeout=20000)
+    if re.search(r"/login|/checkpoint", page.url, re.I):
+        return {"state": "needs_review", "reason": "LinkedIn login required to identify Apply button", "url": posting_url}
+    easy = page.get_by_role("button", name=re.compile(r"^Easy Apply$", re.I))
+    if easy.count() or page.get_by_role("link", name=re.compile(r"^Easy Apply$", re.I)).count():
+        return {"state": "needs_review", "reason": "LinkedIn Easy Apply: submit manually", "url": posting_url}
+    links = page.locator("a[href]").evaluate_all(
+        "els => els.map(e => ({text:(e.textContent || '').trim(), href:e.href}))")
+    external = {link["href"] for link in links if re.fullmatch(r"Apply(?: now)?", link["text"], re.I)
+                and urlsplit(link["href"]).scheme in {"https", "file"}
+                and not (urlsplit(link["href"]).hostname or "").endswith("linkedin.com")}
+    if len(external) == 1:
+        return next(iter(external))
+    button = page.get_by_role("button", name=re.compile(r"^Apply(?: now)?$", re.I)).first
+    if not button.count():
+        return {"state": "needs_review", "reason": "LinkedIn Apply destination unavailable", "url": posting_url}
+    if "sign-up-modal" in (button.get_attribute("class") or ""):
+        return {"state": "needs_review", "reason": "LinkedIn login required to identify Apply button", "url": posting_url}
+    original_pages = set(page.context.pages)
+    button.click(timeout=5000)
+    page.wait_for_timeout(1500)
+    popup = next((p for p in page.context.pages if p not in original_pages), None)
+    if popup:
+        target = popup.url
+        popup.close()
+        if urlsplit(target).scheme == "https" and not (urlsplit(target).hostname or "").endswith("linkedin.com"):
+            return target
+    if urlsplit(page.url).scheme == "https" and not (urlsplit(page.url).hostname or "").endswith("linkedin.com"):
+        return page.url
+    return {"state": "needs_review", "reason": "LinkedIn Apply destination unavailable", "url": posting_url}
+
+
 def resolve_form(job: dict, page) -> dict:
     url = job.get("external_apply_url") or job.get("url", "")
+    source = job.get("source", "")
     host = (urlsplit(job.get("url", "")).hostname or "").lower()
-    if (job.get("source", "").startswith("linkedin") or host == "linkedin.com" or host.endswith(".linkedin.com")) and not job.get("external_apply_url"):
-        reason = "LinkedIn Easy Apply: submit manually" if job.get("apply_method") == "easy_apply" else "LinkedIn Apply button type unresolved"
-        return {"state": "needs_review", "reason": reason, "url": job.get("url", "")}
+    if (source.startswith("linkedin") or host == "linkedin.com" or host.endswith(".linkedin.com")) and not job.get("external_apply_url"):
+        if job.get("apply_method") == "easy_apply":
+            return {"state": "needs_review", "reason": "LinkedIn Easy Apply: submit manually", "url": job.get("url", "")}
+        try:
+            destination = linkedin_apply_url(job, page)
+        except Exception:
+            return {"state": "needs_review", "reason": "LinkedIn Apply destination unavailable", "url": job.get("url", "")}
+        if isinstance(destination, dict):
+            return destination
+        url = destination
     try:
+        if source == "jobtech" and not job.get("external_apply_url"):
+            url = jobtech_apply_url(url)
+            if not url:
+                return {"state": "needs_review", "reason": "employer application link unavailable", "url": job.get("url", "")}
         page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        if source == "jobicy" and page.locator("#jv-open-apply-auth").count():
+            return {"state": "needs_review", "reason": "registration or login required", "url": page.url}
+        if source in {"arbeitnow", "remotive"} and not job.get("external_apply_url"):
+            target = _board_apply_url(page, source)
+            if not target:
+                return {"state": "needs_review", "reason": "employer application link unavailable", "url": page.url}
+            page.goto(target, wait_until="domcontentloaded", timeout=30000)
         initial_body = _posting_text(page)
         if not page.locator("form").count():
             apply_name = re.compile(r"^Apply(?: now| for this Job)?$", re.I)

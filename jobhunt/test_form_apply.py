@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 from pypdf import PdfWriter
@@ -25,6 +26,19 @@ with TemporaryDirectory() as temp:
         page = browser.new_page()
         form = resolve_form({**job, "url": (HERE / "fixtures/application.html").as_uri()}, page)
         assert form["state"] == "ready" and form["url"].startswith("file:")
+
+        board = Path(temp) / "board.html"
+        for source, label in (("arbeitnow", "Apply Now"), ("remotive", "Apply for this position")):
+            board.write_text(f'<html><body><a href="{(HERE / "fixtures/application.html").as_uri()}">{label}</a></body></html>')
+            routed = resolve_form({**job, "source": source, "url": board.as_uri()}, page)
+            assert routed["state"] == "ready" and routed["url"].startswith("file:"), (source, routed)
+        with patch("form_apply.jobtech_apply_url", return_value=(HERE / "fixtures/application.html").as_uri()):
+            routed = resolve_form({**job, "source": "jobtech", "url": "https://arbetsformedlingen.se/platsbanken/annonser/123"}, page)
+            assert routed["state"] == "ready", routed
+        board.write_text('<html><body><button id="jv-open-apply-auth">Apply Now</button></body></html>')
+        gated = resolve_form({**job, "source": "jobicy", "url": board.as_uri()}, page)
+        assert gated["state"] == "needs_review" and "registration" in gated["reason"].lower(), gated
+        form = resolve_form({**job, "url": (HERE / "fixtures/application.html").as_uri()}, page)
         result = submit_form(form, applicant, {}, page, dry_run=True)
         assert result["state"] == "ready" and "Application submitted" not in page.locator("body").inner_text()
         assert page.locator("select[name=authorized]").input_value() == "No"
@@ -49,9 +63,17 @@ with TemporaryDirectory() as temp:
         form = resolve_form({**job, "source": "linkedin", "apply_method": "easy_apply", "url": "https://linkedin.com/jobs/view/1"}, page)
         assert form["state"] == "needs_review" and "Easy Apply" in form["reason"]
         form = resolve_form({**job, "source": "linkedin", "url": "https://linkedin.com/jobs/view/1"}, page)
-        assert form["state"] == "needs_review" and "unresolved" in form["reason"]
+        assert form["state"] == "needs_review" and "login" in form["reason"].lower()
         form = resolve_form({**job, "source": "jsearch/linkedin", "url": "https://linkedin.com/jobs/view/1"}, page)
-        assert form["state"] == "needs_review" and "unresolved" in form["reason"]
+        assert form["state"] == "needs_review" and "login" in form["reason"].lower()
+        board.write_text(f'<html><body><a href="{(HERE / "fixtures/application.html").as_uri()}">Apply</a></body></html>')
+        with patch("form_apply.has_linkedin_session", return_value=True):
+            form = resolve_form({**job, "source": "linkedin", "url": board.as_uri()}, page)
+        assert form["state"] == "ready", form
+        board.write_text('<html><body><button>Easy Apply</button></body></html>')
+        with patch("form_apply.has_linkedin_session", return_value=True):
+            form = resolve_form({**job, "source": "linkedin", "url": board.as_uri()}, page)
+        assert form["state"] == "needs_review" and "Easy Apply" in form["reason"], form
         form = resolve_form({**job, "source": "linkedin", "url": "https://linkedin.com/jobs/view/1",
                              "external_apply_url": (HERE / "fixtures/application.html").as_uri()}, page)
         assert form["state"] == "ready" and form["url"].startswith("file:")
