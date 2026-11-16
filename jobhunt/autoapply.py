@@ -194,7 +194,8 @@ def main(argv=None):
     queued_count = saved.execute("select count(*) from applications where state='queued'").fetchone()[0]
     saved.close()
     if discovery_needed(queued_count, queued=args.queued, discover=args.discover):
-        jobs.run(queue_applications=True, send_digest=False)
+        jobs.run(queue_applications=True, send_digest=False,
+                 sources=[source for source in jobs.SOURCES if source is not jobs.linkedin])
     else:
         print(f"Using {queued_count} queued jobs; skipping discovery. Use --discover to fetch again.", flush=True)
     conn = jobs.db()

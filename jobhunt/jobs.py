@@ -795,13 +795,14 @@ def rescore(c):
     print(len(rows), "stored jobs re-scored with the current weights")
 
 
-def run(queue_applications=False, send_digest=True):
+def run(queue_applications=False, send_digest=True, sources=None):
     global TODAY
     TODAY, c, counts = dt.datetime.now(_tz()).date().isoformat(), db(), {}   # per run, not per process start
     LOG.clear()
-    for index, source in enumerate(SOURCES, 1):
+    sources = SOURCES if sources is None else sources
+    for index, source in enumerate(sources, 1):
         name = source.__name__
-        print(f"source {index}/{len(SOURCES)} {name}: fetching", flush=True)
+        print(f"source {index}/{len(sources)} {name}: fetching", flush=True)
         found = _safe(source)
         batch_ids = []
         new = store(c, found, batch_ids if queue_applications else None)
@@ -810,7 +811,7 @@ def run(queue_applications=False, send_digest=True):
             from applications import enqueue_new
             queued = enqueue_new(c, TODAY, batch_ids)
         counts[name] = (len(found), new)
-        print(f"source {index}/{len(SOURCES)} {name}: {len(found)} fetched, {new} new, {queued} queued", flush=True)
+        print(f"source {index}/{len(sources)} {name}: {len(found)} fetched, {new} new, {queued} queued", flush=True)
     rows, fresh = write_inbox(c, counts)
     if send_digest:
         telegram(fresh)

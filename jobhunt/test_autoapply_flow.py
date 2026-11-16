@@ -106,4 +106,17 @@ with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
     assert recover_discovery(conn, jobs.TODAY, batch_size=1) == 1
     assert recover_discovery(conn, jobs.TODAY, batch_size=1) == 0
     conn.close()
+
+with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
+    def employer_source():
+        return [posting]
+
+    with patch.object(jobs, "SOURCES", [jobs.linkedin, employer_source]), patch.object(jobs, "telegram"):
+        with patch.object(jobs, "run") as discover:
+            assert local_main(["--discover"]) == 0
+            assert discover.call_args.kwargs["sources"] == [employer_source]
+        jobs.run(queue_applications=True, send_digest=False, sources=[employer_source])
+    conn = jobs.db()
+    assert conn.execute("select count(*) from applications").fetchone()[0] == 1
+    conn.close()
 print("ok autoapply flow")
