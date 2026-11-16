@@ -65,7 +65,7 @@ else:
 other = database()
 other.executemany("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)", [
     ("lever", "lever", "Python Engineer", "Acme", "Berlin", "https://jobs.lever.co/acme/job-1", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
-    ("lever-apply", "lever", "Python Engineer", "Acme", "Berlin", "https://jobs.lever.co/acme/job-1/apply", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
+    ("lever-apply", "jsearch", "Python Engineer", "Acme", "Berlin", "https://jobs.lever.co/acme/job-2", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
     ("indirect", "linkedin", "Python Engineer", "Acme", "Berlin", "https://linkedin.com/jobs/view/888", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
 ])
 assert enqueue_new(other, "2026-11-15", ["lever", "lever-apply", "indirect"]) == 2
@@ -80,9 +80,9 @@ assert other.execute("select count(*) from applications where state='applied'").
 upgraded = database()
 upgraded.execute("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)",
                  ("linked", "linkedin", "Python Engineer", "Acme", "Berlin", "https://linkedin.com/jobs/view/100", "2026-11-15", "", 12, "Europe", "2026-11-15", 0))
-assert enqueue_new(upgraded, "2026-11-15", ["linked"]) == 1
-linked_application = claim_next(upgraded)
-finish(upgraded, linked_application["id"], "needs_review", "LinkedIn Apply button type unresolved")
+upgraded.execute("insert into applications(id,job_id,state,reason,created_at,updated_at) values(?,?,?,?,?,?)",
+                 ("legacy-linkedin", "linked", "needs_review", "LinkedIn Apply button type unresolved", "now", "now"))
+upgraded.commit()
 upgraded.execute("update jobs set source='greenhouse',url='https://boards.greenhouse.io/acme/jobs/100' where id='linked'")
 upgraded.commit()
 assert enqueue_new(upgraded, "2026-11-15", ["linked"]) == 1
@@ -109,4 +109,12 @@ assert dict(retry.execute("select job_id,state from applications"))["linkedin"] 
 retried = claim_next(retry)
 finish(retry, retried["id"], "needs_review", "registration or login required", form_url="https://employer.example/apply")
 assert retry.execute("select form_url from applications where id=?", (retried["id"],)).fetchone()[0] == "https://employer.example/apply"
+no_linkedin = database()
+no_linkedin.executemany("insert into jobs values (?,?,?,?,?,?,?,?,?,?,?,?)", [
+    ("li-only", "linkedin", "Python Engineer", "Acme", "Berlin", "https://linkedin.com/jobs/view/123", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
+    ("employer", "greenhouse", "Python Engineer", "Acme", "Berlin", "https://boards.greenhouse.io/acme/jobs/123", "2026-11-15", "", 12, "Europe", "2026-11-15", 0),
+])
+assert enqueue_new(no_linkedin, "2026-11-15", ["li-only", "employer"]) == 1
+assert no_linkedin.execute("select job_id from applications").fetchone()[0] == "employer"
+
 print("ok application queue")

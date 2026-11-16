@@ -47,7 +47,7 @@ assert not jobs.target_location(jobs.job("remoteok", "Python Backend Engineer", 
 
 with TemporaryDirectory() as temp, patch.object(jobs, "HERE", Path(temp)):
     conn = jobs.db()
-    included = jobs.job("linkedin", "Python Backend Engineer", "Acme", "Berlin, Germany",
+    included = jobs.job("greenhouse", "Python Backend Engineer", "Acme", "Berlin, Germany",
                         "https://example.test/included", jobs.TODAY, "Python Django")
     excluded = jobs.job("linkedin", "Python Backend Engineer", "Acme", "Paris, France",
                         "https://example.test/excluded", jobs.TODAY, "Python Django")

@@ -55,6 +55,9 @@ def enqueue_new(conn: sqlite3.Connection, fetched_day: str, job_ids=None) -> int
     count = 0
     for job in rows:
         item = dict(job)
+        host = (urllib.parse.urlsplit(item["url"]).hostname or "").lower()
+        if host == "linkedin.com" or host.endswith(".linkedin.com"):
+            continue  # Keep these in the job inbox for manual Easy Apply; no account login for auto-apply.
         if not _queue_eligible(item, fetched_day):
             continue
         existing = conn.execute("select id,state,reason from applications where job_id=?", (item["id"],)).fetchone()
